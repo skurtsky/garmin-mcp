@@ -40,3 +40,17 @@ def test_is_known_exercise():
 def test_category_for():
     assert category_for("BARBELL_FRONT_SQUAT") == "SQUAT"
     assert category_for("NOPE") is None
+
+
+def test_plain_plank_is_not_a_banded_exercise():
+    # Regression: PLANK was listed under BANDED_EXERCISES and first-occurrence
+    # wins, so a plain plank step was sent to Garmin as a banded plank.
+    canonical, category = validate_exercise("PLANK")
+    assert canonical == "PLANK"
+    assert category == "PLANK"
+
+
+def test_lying_reverse_plank_resolves_to_plank_category():
+    canonical, category = validate_exercise("LYING_REVERSE_PLANK")
+    assert canonical == "LYING_REVERSE_PLANK"
+    assert category == "PLANK"
