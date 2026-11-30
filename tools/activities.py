@@ -1360,6 +1360,11 @@ def _looks_just_created(a: dict, now: datetime, window_s: int = 600) -> bool:
     return False
 
 
+# Fallback lookup: 5 checks, 10s apart (~40s total) to outlast list lag.
+_UPLOAD_LOOKUP_ATTEMPTS = 5
+_UPLOAD_LOOKUP_DELAY_S = 10
+
+
 def upload_activity_fit(fit_base64: str, filename: str = "activity.fit") -> dict:
     """Upload a FIT file (base64-encoded) to Garmin Connect as a NEW activity.
 
@@ -1407,14 +1412,21 @@ def upload_activity_fit(fit_base64: str, filename: str = "activity.fit") -> dict
     activity_id = _parse_upload_activity_id(status)
 
     if activity_id is None and not failures:
-        # Garmin created the activity but the response had no usable id.
-        recent = _recent_activity_list(client)
-        now = datetime.now(timezone.utc)
-        new = [a for a in recent if a["activityId"] not in before_ids]
-        if before_ids and new:
-            activity_id = new[0]["activityId"]
-        elif not before_ids and recent and _looks_just_created(recent[0], now):
-            activity_id = recent[0]["activityId"]
+        # Garmin created the activity but the response had no usable id. Its
+        # activity list lags the upload response by seconds to a minute, so
+        # poll a few times before giving up.
+        for attempt in range(_UPLOAD_LOOKUP_ATTEMPTS):
+            if attempt:
+                time.sleep(_UPLOAD_LOOKUP_DELAY_S)
+            recent = _recent_activity_list(client)
+            now = datetime.now(timezone.utc)
+            new = [a for a in recent if a["activityId"] not in before_ids]
+            if before_ids and new:
+                activity_id = new[0]["activityId"]
+            elif not before_ids and recent and _looks_just_created(recent[0], now):
+                activity_id = recent[0]["activityId"]
+            if activity_id is not None:
+                break
 
     if activity_id is None:
         detail = f" Garmin reported: {failures}" if failures else ""
