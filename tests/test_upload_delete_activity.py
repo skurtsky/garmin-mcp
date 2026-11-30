@@ -142,6 +142,27 @@ def test_upload_bare_internal_id_and_response_object():
 def test_upload_unresolvable_includes_raw_response():
     c = MagicMock()
     c.upload_activity.return_value = {"weird": "shape"}
-    c.get_activities.side_effect = [_recent(10), _recent(10)]  # nothing new
-    with _patched(c), pytest.raises(ValueError, match=r"Raw response: \{'weird': 'shape'\}"):
+    c.get_activities.return_value = _recent(10)  # nothing new, ever
+    with _patched(c), patch("tools.activities.time.sleep") as sleep, pytest.raises(
+        ValueError, match=r"Raw response: \{'weird': 'shape'\}"
+    ):
         upload_activity_fit(B64)
+    # 1 snapshot + 5 lookups, 4 waits between lookups
+    assert c.get_activities.call_count == 6
+    assert sleep.call_count == 4
+
+
+def test_upload_fallback_retries_until_activity_appears():
+    c = MagicMock()
+    c.upload_activity.return_value = {
+        "detailedImportResult": {"uploadId": 510974360229, "successes": [], "failures": []}
+    }
+    # snapshot, two laggy lookups with nothing new, then the new activity
+    c.get_activities.side_effect = [
+        _recent(10, 9), _recent(10, 9), _recent(10, 9), _recent(25244918664, 10, 9),
+    ]
+    with _patched(c), patch("tools.activities.time.sleep") as sleep:
+        r = upload_activity_fit(B64)
+    assert r["activity_id"] == 25244918664
+    assert c.get_activities.call_count == 4
+    assert sleep.call_count == 2
