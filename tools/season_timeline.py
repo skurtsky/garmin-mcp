@@ -5,7 +5,9 @@ rules are testable on their own; tools/season_view.py draws it.
 
 A column is one of:
 
-    planned    the plan week has workouts: hours = their planned minutes
+    planned    the plan week has workouts: hours = their planned minutes, or
+               its targetHours when that is higher (a key-workouts-only week);
+               the unplanned remainder is ``skeletonHours``
     target     the plan week has no workouts yet (a skeleton week) but a
                targetHours: hours = that target
     empty      the plan week has neither: an empty slot, no hours
@@ -41,6 +43,10 @@ def week_text(col: dict) -> str:
     """The hours line of a week's tooltip: planned, target-only, empty or unplanned."""
     kind = col["kind"]
     if kind == "planned":
+        if col.get("skeletonHours"):
+            return (f"Planned {fmt_hours(col['plannedHours'])}, "
+                    f"{col['doneWorkouts']} of {col['workouts']} workouts done · "
+                    f"{fmt_hours(col['skeletonHours'])} target not yet planned")
         return (f"Planned {fmt_hours(col['hours'])}, "
                 f"{col['doneWorkouts']} of {col['workouts']} workouts done")
     if kind == "target":
@@ -57,7 +63,7 @@ def _one_based(i: int | None) -> int | None:
 def _column(index: int, start: date) -> dict:
     return {"index": index, "start": start.isoformat(), "end": (start + timedelta(days=6)).isoformat(),
             "kind": "unplanned", "planId": None, "planEvent": None, "weekNumber": None, "phase": "",
-            "recovery": False, "hours": None, "plannedHours": None, "targetHours": None,
+            "recovery": False, "hours": None, "plannedHours": None, "targetHours": None, "skeletonHours": None,
             "workouts": 0, "doneWorkouts": 0, "overlap": False}
 
 
@@ -65,8 +71,12 @@ def _fill(col: dict, plan: dict, week: dict) -> None:
     """Make ``col`` the plan week ``week``: planned, target or empty, by the rule above."""
     planned_h = week["plannedMin"] / 60
     target = week.get("targetHours")
+    skeleton = None
     if week.get("workouts", 0) > 0:
         kind, hours = "planned", planned_h
+        if target is not None and float(target) > planned_h:
+            hours = float(target)
+            skeleton = round(float(target) - planned_h, 1)
     elif target is not None:
         kind, hours = "target", float(target)
     else:
@@ -74,6 +84,7 @@ def _fill(col: dict, plan: dict, week: dict) -> None:
     col.update(kind=kind, hours=hours, planId=plan["id"], planEvent=plan["event"], planStatus=plan["status"],
                weekNumber=week["weekNumber"], phase=week["phase"], recovery=week["recovery"],
                plannedHours=planned_h if kind == "planned" else None, targetHours=target,
+               skeletonHours=skeleton or None,
                workouts=week.get("workouts", 0), doneWorkouts=week.get("doneWorkouts", 0))
 
 
@@ -177,7 +188,8 @@ def _totals(columns: list[dict]) -> dict:
         "targetWeeks": sum(1 for c in columns if c["kind"] == "target"),
         "emptyWeeks": sum(1 for c in columns if c["kind"] == "empty"),
         "unplannedWeeks": sum(1 for c in columns if c["kind"] == "unplanned"),
-        "includesTargets": any(c["kind"] == "target" for c in columns),
+        "skeletonWeeks": sum(1 for c in columns if (c["skeletonHours"] or 0) > 0),
+        "includesTargets": any(c["kind"] == "target" or c["skeletonHours"] for c in columns),
     }
 
 

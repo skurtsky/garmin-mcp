@@ -28,9 +28,10 @@ def client(fake_db):
     return TestClient(training_plan.create_app(), follow_redirects=False)
 
 
-def _plan(plan_id="block-1", status="future", skeleton=False, **meta):
-    """The sample plan: week 1 has workouts (3.83 h planned, target 3), week 2 one run (target 4)."""
+def _plan(plan_id="block-1", status="future", skeleton=False, week2_target=4, **meta):
+    """The sample plan: week 1 has workouts (3.83 h planned, target 3), week 2 one run (0.9 h, target 4)."""
     plan = sample_plan(id=plan_id, **meta)
+    plan["weeks"][1]["targetHours"] = week2_target
     if skeleton:
         plan["weeks"][1]["days"] = []
         plan["weeks"][1]["status"] = "skeleton"
@@ -137,11 +138,27 @@ def test_a_skeleton_week_shows_its_target_hatched_and_the_totals_say_they_includ
     assert "Target 4.0 h (no workouts yet)" in text and "Planned 3.8 h, 0 of 4 workouts done" in text
     assert '<pattern id="hatch0"' in text and 'fill="url(#hatch0)"' in text
     assert "planned total · includes targets" in text and "average per week, over 2 week(s) with hours · includes targets" in text
-    assert "* includes weeks with target hours only" in text and "8 h" in text   # 3.83 + 4.0
+    assert "* includes target hours for weeks with no workouts yet" in text and "8 h" in text   # 3.83 + 4.0
+
+
+def test_a_week_with_only_some_workouts_is_a_stacked_bar_up_to_its_target(client, season):
+    _plan()   # week 2: one 0.9 h run against a 4 h target
+    season_service.link_plan(season, "block-1")
+
+    text = _view(client, season).text
+    svg = text.split('<div class="season">')[1].split("</svg>")[0]
+
+    assert "Planned 0.9 h, 0 of 1 workouts done · 3.1 h target not yet planned" in text
+    week2 = [a for a in svg.split("<a ") if "season week 2" in a][0].split("</a>")[0]
+    assert week2.count("<rect") == 3   # hit area, solid planned part, hatched remainder
+    assert 'fill="url(#hatch0)"' in week2 and 'rx="2" fill="#' in week2
+    assert "Planned workouts + unplanned target remainder" in text
+    assert "* includes target hours for weeks with no workouts yet, and the unplanned remainder" in text
+    assert "includes targets" in text
 
 
 def test_with_every_week_planned_there_is_no_hatching_and_no_includes_targets(client, season):
-    _plan()
+    _plan(week2_target=0.5)
     season_service.link_plan(season, "block-1")
 
     text = _view(client, season).text
@@ -238,7 +255,7 @@ def test_the_today_line_is_drawn_when_today_is_in_the_timeline(client, season, m
 
 
 def test_plan_totals_table_and_the_unassigned_plans(client, season):
-    _plan("in-season", event="In Season")
+    _plan("in-season", event="In Season", week2_target=0.5)
     season_service.link_plan(season, "in-season")
     _plan("loose", event="Loose Plan")
 
