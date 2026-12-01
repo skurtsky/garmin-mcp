@@ -27,8 +27,10 @@ def season(fake_db):
     return season_tools.create_season(**SEASON)
 
 
-def _plan(plan_id="block-1", skeleton=False, activate=False):
+def _plan(plan_id="block-1", skeleton=False, activate=False, week2_target=None):
     plan = sample_plan(id=plan_id)
+    if week2_target is not None:
+        plan["weeks"][1]["targetHours"] = week2_target
     if skeleton:
         plan["weeks"][1]["days"] = []
         plan["weeks"][1]["status"] = "skeleton"
@@ -88,7 +90,7 @@ def test_update_season_changes_only_what_is_passed(season):
 
 
 def test_get_season_defaults_to_the_active_plans_season_and_reports_totals(season):
-    _plan(activate=True)
+    _plan(activate=True, week2_target=0.5)   # a target above the planned hours would add an unplanned remainder
     season_tools.link_plan_to_season("block-1", season["id"])
     season_tools.add_race(season["id"], **TREMBLANT)
 

@@ -251,6 +251,13 @@ def _chart(tl: dict, token: str | None) -> str:
             lighter = ' opacity=".5"' if c["recovery"] else ""
             if h < 1.5:   # a zero-hour week is a thin line on the axis, not nothing
                 out.append(f'<rect x="{cx:.1f}" y="{BARS_BOT - 2}" width="{BAR}" height="2" fill="{color}"{lighter}/>')
+            elif kind == "planned" and (c.get("skeletonHours") or 0) > 0:   # solid planned part under a hatched remainder
+                ph = min(h, (c["plannedHours"] or 0) / top * (BARS_BOT - BARS_TOP))
+                sh = h - ph
+                if ph >= .5:
+                    out.append(f'<rect x="{cx:.1f}" y="{BARS_BOT - ph:.1f}" width="{BAR}" height="{ph:.1f}" rx="2" fill="{color}"{lighter}/>')
+                out.append(f'<rect x="{cx + .6:.1f}" y="{BARS_BOT - h + .6:.1f}" width="{BAR - 1.2}" height="{max(sh - 1.2, .5):.1f}" rx="2" '
+                           f'fill="url(#{hatch(color)})" stroke="{color}" stroke-width="1.2"{lighter}/>')
             elif kind == "planned":
                 out.append(f'<rect x="{cx:.1f}" y="{BARS_BOT - h:.1f}" width="{BAR}" height="{h:.1f}" rx="2" fill="{color}"{lighter}/>')
             else:   # target only: hatched
@@ -311,11 +318,15 @@ def _chart(tl: dict, token: str | None) -> str:
 def _legend() -> str:
     hatch = ("background:repeating-linear-gradient(45deg,var(--fg) 0 2px,transparent 2px 5px);"
              "border:1px solid var(--fg)")
+    stacked = ("background:linear-gradient(var(--muted),var(--muted)) bottom/100% 50% no-repeat,"
+               "repeating-linear-gradient(45deg,var(--fg) 0 2px,transparent 2px 5px);"
+               "border:1px solid var(--fg)")
     return (
         '<div class="legend">'
         '<span><i style="background:var(--muted)"></i>Planned hours (colour = phase)</span>'
         '<span><i style="background:var(--muted);opacity:.5"></i>Recovery week</span>'
         f'<span><i style="{hatch}"></i>Target hours, no workouts yet</span>'
+        f'<span><i style="{stacked}"></i>Planned workouts + unplanned target remainder</span>'
         '<span><i style="border:1px dashed var(--muted)"></i>Empty or unplanned week</span>'
         '<span><i style="background:var(--accent);border-radius:50%"></i>A race</span>'
         '<span><i style="box-shadow:inset 0 0 0 2px var(--accent);border-radius:50%"></i>B race</span>'
@@ -383,7 +394,7 @@ def _plans_table(season: dict, data: dict, token: str | None) -> str:
         tp = by_id.get(p["id"])
         mine = [c for c in cols if c["planId"] == p["id"]]
         hours = sum(c["hours"] for c in mine if c["hours"] is not None)
-        targets = any(c["kind"] == "target" for c in mine)
+        targets = any(c["kind"] == "target" or c["skeletonHours"] for c in mine)
         phases = []
         for c in mine:
             if c["phase"] and c["phase"] not in phases:
@@ -395,8 +406,9 @@ def _plans_table(season: dict, data: dict, token: str | None) -> str:
             f'<td class="num">{hours:.1f} h{" *" if targets else ""}</td><td>{_e(", ".join(phases))}</td></tr>')
     if not rows:
         return '<p class="sub">No plans are linked to this season yet.</p>'
-    star = '<p class="sub">* includes weeks with target hours only (no workouts yet).</p>' if any(
-        c["kind"] == "target" for c in cols) else ""
+    star = ('<p class="sub">* includes target hours for weeks with no workouts yet, and the unplanned '
+            'remainder of weeks with only some workouts planned.</p>') if any(
+        c["kind"] == "target" or c["skeletonHours"] for c in cols) else ""
     return ('<div class="table-wrap"><table><thead><tr><th>Plan</th><th>Status</th><th>Dates</th><th class="num">Weeks</th>'
             f'<th class="num">Hours</th><th>Phases</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>{star}')
 
@@ -459,7 +471,8 @@ def render_season_view_html(data: dict, unassigned: list[dict], seasons: list[di
         + "<h2>Goals</h2>" + _goals(season) + _stats(tl)
         + "<h2>Timeline</h2>"
         '<div class="meta">A column is a week of the season across all its plans; it opens that week in the plan. '
-        "Hours come from the week’s workouts, or its target hours until it has workouts.</div>"
+        "Hours come from the week’s workouts, or its target hours until it has workouts; "
+        "a week with only some workouts planned is drawn up to its target, the unplanned remainder hatched.</div>"
         + _legend()
         + f'<div class="season">{_chart(tl, token)}<div class="tip" role="tooltip"></div></div>'
         + "<h2>Objectives</h2>" + _objectives(season)

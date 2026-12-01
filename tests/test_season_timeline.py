@@ -72,9 +72,34 @@ def test_a_week_with_neither_is_an_empty_slot():
 
 
 def test_workouts_without_minutes_still_make_a_planned_week():
-    col = build(season(), [plan("p", [week(1, "2026-09-14", hours=0, workouts=2, target=8)])], TODAY)["weeks"][0]
+    col = build(season(), [plan("p", [week(1, "2026-09-14", hours=0, workouts=2)])], TODAY)["weeks"][0]
 
     assert col["kind"] == "planned" and col["hours"] == 0 and col["text"].startswith("Planned 0.0 h")
+
+
+# ── key-workouts-only weeks: planned, but drawn up to the target ──────────────
+
+def test_a_week_with_few_workouts_and_a_higher_target_keeps_the_target_height_and_the_remainder():
+    t = build(season(), [plan("p", [week(1, "2026-09-14", hours=65 / 60, workouts=1, target=12.8)])], TODAY)
+
+    col = t["weeks"][0]
+    assert col["kind"] == "planned" and col["hours"] == 12.8
+    assert col["plannedHours"] == pytest.approx(65 / 60) and col["skeletonHours"] == 11.7
+    assert col["plannedHours"] + col["skeletonHours"] == pytest.approx(col["hours"], abs=0.05)
+    assert col["text"] == "Planned 1.1 h, 0 of 1 workouts done · 11.7 h target not yet planned"
+    tot = t["totals"]
+    assert tot["includesTargets"] is True and tot["skeletonWeeks"] == 1 and tot["hours"] == 12.8
+    assert tot["plannedWeeks"] == 1 and tot["targetWeeks"] == 0
+
+
+def test_a_target_at_or_below_the_planned_hours_leaves_the_week_as_it_was():
+    weeks = [week(1, "2026-09-14", hours=10, workouts=5, target=10), week(2, "2026-09-21", hours=12, workouts=6, target=8),
+             week(3, "2026-09-28", hours=9, workouts=4)]
+    t = build(season(), [plan("p", weeks)], TODAY)
+
+    assert all(c["skeletonHours"] is None and not c["text"].endswith("planned") for c in t["weeks"][:3])
+    assert [c["hours"] for c in t["weeks"][:3]] == [10, 12, 9]
+    assert t["totals"]["includesTargets"] is False and t["totals"]["skeletonWeeks"] == 0
 
 
 # ── totals use the same rule ──────────────────────────────────────────────────
