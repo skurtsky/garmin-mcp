@@ -115,6 +115,20 @@ _refresh_in_progress: set[str] = set()
 _bg_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cache-refresh")
 
 
+_PER_DAY_SECTIONS = ("readiness", "health", "sleep", "training")
+
+
+def _drop_mismatched_sleep(data: dict) -> None:
+    """One sleep source per date (issue 168): a sleep payload that names a
+    different night than the day being shown is dropped rather than rendered,
+    so no card can show sleep / HRV that disagrees with Readiness."""
+    sleep = data.get("sleep")
+    if isinstance(sleep, dict) and sleep.get("date") and str(sleep["date"])[:10] != data.get("date"):
+        logger.warning("Dropping sleep payload for %s; Today is showing %s", sleep["date"], data.get("date"))
+        data["sleep"] = None
+        data["sleep_err"] = "sleep data is for a different night"
+
+
 def _activity_week_cache_key(week_offset: int) -> str:
     return "week" if week_offset == 0 else f"week@offset={week_offset}"
 
@@ -235,7 +249,8 @@ def _get_cached(key: str, ttl: int | None = None) -> tuple[object | None, str | 
         if entry is None:
             return None, None, False
         ts, value, err = entry
-        ttl = ttl if ttl is not None else _SECTION_CACHE_TTLS.get(key, 120)
+        # per-day keys look like "sleep:2026-12-02" — the TTL is the section's
+        ttl = ttl if ttl is not None else _SECTION_CACHE_TTLS.get(key.split(":", 1)[0], 120)
         return value, err, (time.monotonic() - ts) < ttl
 
 
@@ -437,6 +452,7 @@ def _build_dashboard_data_from_db(week_offset: int = 0, day: date | None = None)
             "redesign": redesign or {},
             **_activity_bundle(week_offset, activity_week_data, real_today),
         }
+        _drop_mismatched_sleep(data)
         return data
     except Exception as e:
         logger.warning(f"DB read failed, falling back to Garmin: {e}")
@@ -505,9 +521,12 @@ def build_dashboard_data(week_offset: int = 0, day: date | None = None) -> dict:
     # _activity_week_cache_key) so a different past week never serves stale
     # data cached under a different offset.
     cache_keys = {key: key for key in tasks}
-    if day:   # the per-day sections must not share a cache entry with today's
-        for key in ("readiness", "health", "sleep", "training"):
-            cache_keys[key] = f"{key}:{today}"
+    # The per-day sections are cached per *date*, today included: an undated
+    # "sleep" entry survives midnight and stale-while-revalidate would serve
+    # yesterday's (or an older night's) sleep / HRV on the first load of the
+    # new day, disagreeing with the other cards (issue 168).
+    for key in _PER_DAY_SECTIONS:
+        cache_keys[key] = f"{key}:{today}"
 
     # The Activity tab's own week when browsing away from the current week
     # (issue 85). Folded into the same fetch batch below — not bolted on
@@ -568,6 +587,7 @@ def build_dashboard_data(week_offset: int = 0, day: date | None = None) -> dict:
     data["activity_week_offset"] = week_offset
     data.update(_activity_bundle(week_offset, data.get("activity_week"), now.date()))
 
+    _drop_mismatched_sleep(data)
     return data
 
 
@@ -912,6 +932,7 @@ def _chart(series: dict, label: str, unit: str, lower_better: bool, days: int,
         "label": label, "unit": unit,
         "value": f(s["avg"]), "current": f(s["last"]), "avg": f(s["avg"]),
         "lo": f(s["min"]), "hi": f(s["max"]),
+        "d0": _short_date(sliced[0].get("date")) or "", "d1": _short_date(sliced[-1].get("date")) or "",
         "delta": delta_str,
         "avgY": s["avgY"], "line": s["line"], "area": s["area"],
         "stroke": stroke or "var(--color-accent)", "fill": fill or "url(#gArea)",
@@ -1504,7 +1525,7 @@ details.gt-bike > summary::-webkit-details-marker { display:none; }
 details.gt-bike > summary::after { content:'\\25BE'; color:var(--color-neutral-500);
                                     font-size:13px; transition:transform .15s; }
 details.gt-bike[open] > summary::after { transform:rotate(180deg); }
-.gt-comp-grid { display:grid; grid-template-columns:minmax(150px,1fr) 100px 100px 80px 140px; gap:8px; align-items:center; }
+.gt-comp-grid { display:grid; grid-template-columns:minmax(150px,1fr) 100px 100px 80px 150px 110px; gap:8px; align-items:center; }
 .gt-comp-row { padding:8px 10px; border-radius:6px; text-decoration:none; color:inherit; cursor:pointer; }
 .gt-comp-row:hover { filter:brightness(1.1); }
 .gt-hist-extra { display:none; }
@@ -2793,6 +2814,9 @@ def _chart_card_html(c: dict) -> str:
         <div style="font-size:11px;color:var(--color-neutral-500)">{html.escape(c["unit"])}</div>
         <div class="cc-tag" style="font-size:11px;color:var(--color-neutral-500);margin-left:auto" data-avg="avg">avg</div>
       </div>
+      <div style="position:relative">
+      <span class="chart-ymax" style="position:absolute;left:0;top:0;font-size:9px;line-height:1;color:var(--color-neutral-600);pointer-events:none">{c["hi"]}</span>
+      <span class="chart-ymin" style="position:absolute;left:0;bottom:0;font-size:9px;line-height:1;color:var(--color-neutral-600);pointer-events:none">{c["lo"]}</span>
       <svg class="js-linechart" id="{c["id"]}" data-points="{c["points_json"]}"
           viewBox="0 0 300 78" preserveAspectRatio="none" style="width:100%;height:66px;display:block">
         <path d="{c["area"]}" fill="{c["fill"]}"></path>
@@ -2802,8 +2826,9 @@ def _chart_card_html(c: dict) -> str:
         <circle class="chart-dot" cx="0" cy="0" r="3" fill="{c["stroke"]}" stroke="var(--color-bg)" stroke-width="1.5" style="opacity:0;pointer-events:none"></circle>
         <rect class="chart-hit" x="0" y="0" width="300" height="78" style="fill:transparent;pointer-events:all;cursor:crosshair"></rect>
       </svg>
-      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600)">
-        <span>{c["lo"]}</span><span>today {c["current"]}</span><span>{c["hi"]}</span>
+      </div>
+      <div class="chart-xaxis" style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600)">
+        <span>{html.escape(c["d0"])}</span><span>today {c["current"]}</span><span>{html.escape(c["d1"])}</span>
       </div>
     </div>"""
 
@@ -3125,6 +3150,51 @@ def _border_tint(color: str, pct: int = 40) -> str:
     return f"color-mix(in srgb, {color} {pct}%, transparent)"
 
 
+_WEAR_LABELS = {"green": "Good", "yellow": "Wearing", "orange": "Wearing", "red": "Replace", "unknown": "N/A"}
+_SERVICE_LABELS = {"green": "OK", "yellow": "Due soon", "orange": "Due soon", "red": "Due now", "unknown": "N/A"}
+
+
+def _gear_wear_status(c: dict) -> str:
+    """Wear = distance used against the component's own wear limit (lifespan).
+    Independent of service items — see issue #171."""
+    status = c.get("lifespan_status")
+    if status:
+        return status
+    from tools.gear_tracker import _component_status
+    usage = c.get("component_usage_km") or c.get("distance_since_km")
+    return _component_status(usage, c.get("lifespan_km"))
+
+
+def _gear_service_status(c: dict) -> str:
+    """Service = the worst status among the component's maintenance items;
+    'unknown' when it has none."""
+    from tools.gear_tracker import _worst_status
+    return _worst_status([s.get("status") for s in (c.get("services") or [])])
+
+
+def _gear_indicator(kind: str, status: str, labels: dict, detail: str = "") -> str:
+    color = _status_color(status)
+    extra = f' <span style="color:var(--color-neutral-500)">{_e(detail)}</span>' if detail else ""
+    return (
+        f'<span class="gt-ind gt-ind-{kind}" data-status="{_e(status)}" '
+        f'style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:{color}">'
+        f'<span style="{_dot_style(color)}"></span>{_e(labels.get(status, "N/A"))}{extra}</span>'
+    )
+
+
+def _gear_legend() -> str:
+    def item(status: str, text: str) -> str:
+        return (f'<span style="display:inline-flex;align-items:center;gap:6px">'
+                f'<span style="{_dot_style(_status_color(status))}"></span>{text}</span>')
+    return f"""
+      <div class="gt-legend" style="display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--color-neutral-400)">
+        <span><strong>Wear</strong> = distance used vs the part&rsquo;s wear limit:</span>
+        {item("green", "Green &le;60% used")}{item("yellow", "Amber 60&ndash;100%")}{item("red", "Red past limit")}
+        <span><strong>Service</strong> = maintenance items (lube, checks):</span>
+        {item("green", "Green on track")}{item("yellow", "Amber due soon")}{item("red", "Red due / overdue")}
+      </div>"""
+
+
 def _gear_icon(name: str) -> str:
     if name == "logbook":
         return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h11a2 2 0 0 1 2 2v14H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"/><path d="M7 4v16"/><path d="M10 8h6"/><path d="M10 12h6"/></svg>'
@@ -3195,26 +3265,27 @@ def _gear_component_row(c: dict) -> str:
     `<table>`/`<tbody>`, so an anchor can't stand in for a `<tr>` there) that
     opens the component's detail/log-maintenance modal via a same-page
     `#component-<id>` anchor, shown with `:target` (see the .gear-modal CSS)
-    — no JS needed."""
-    color = _status_color(c["status"])
+    — no JS needed. Wear and Service are separate indicators (issue #171)."""
+    wear = _gear_wear_status(c)
+    wear_color = _status_color(wear)
     lifespan = c.get("lifespan_km")
     usage = c.get("component_usage_km") or c.get("distance_since_km") or 0
     pct = min((usage / lifespan) * 100, 100) if lifespan else 8
     lifespan_txt = _fmt_km(lifespan) if lifespan else "N/A"
-    status_label = "N/A" if c["status"] == "unknown" else c["status"].title()
+    service = _gear_service_status(c)
     return f"""
-    <a class="gt-comp-row gt-comp-grid" href="#component-{_e(c['id'])}"
-       style="background:{_tint(color)};border-left:3px solid {color}">
+    <a class="gt-comp-row gt-comp-grid" href="#component-{_e(c['id'])}">
       <div>{_e(c["name"])}</div>
       <div style="color:var(--color-neutral-400)">{_e(c["last_serviced"])}</div>
       <div>{_fmt_km(c.get("component_usage_km") or c.get("distance_since_km"))}</div>
       <div style="color:var(--color-neutral-400)">{lifespan_txt}</div>
       <div style="display:flex;align-items:center;gap:8px">
         <div style="width:52px;height:6px;border-radius:99px;background:var(--color-neutral-800);overflow:hidden;flex:none">
-          <div style="height:100%;border-radius:99px;background:{color};width:{pct:.0f}%"></div>
+          <div style="height:100%;border-radius:99px;background:{wear_color};width:{pct:.0f}%"></div>
         </div>
-        <span style="font-size:11px;color:{color}">{_e(status_label)}</span>
+        {_gear_indicator("wear", wear, _WEAR_LABELS)}
       </div>
+      <div>{_gear_indicator("service", service, _SERVICE_LABELS)}</div>
     </a>"""
 
 
@@ -3316,11 +3387,12 @@ def _gear_component_modal(c: dict, bike_name: str | None, history: list[dict], t
     """The CSS-only (`:target`) modal a component row opens: status, wear
     bar, key dates, recent maintenance, a log-maintenance form, and an
     "Edit component" disclosure for renaming/adjusting the interval."""
-    color = _status_color(c["status"])
+    wear = _gear_wear_status(c)
+    color = _status_color(wear)
+    service = _gear_service_status(c)
     lifespan = c.get("lifespan_km")
     usage = c.get("component_usage_km") or c.get("distance_since_km") or 0
     pct = min((usage / lifespan) * 100, 100) if lifespan else 8
-    status_label = "N/A" if c["status"] == "unknown" else c["status"].title()
     lifespan_value = "" if lifespan is None else f"{lifespan:g}"
     last_serviced = c.get("last_serviced") or "Never"
 
@@ -3371,8 +3443,9 @@ def _gear_component_modal(c: dict, bike_name: str | None, history: list[dict], t
           <div style="font-size:16px;font-weight:600;font-family:var(--font-heading)">{_e(c["name"])}</div>
           <div style="font-size:12px;color:var(--color-neutral-500);margin-top:2px">{_e(bike_name)}</div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <span style="{_dot_style(color)}"></span><span style="font-size:12px;color:{color}">{_e(status_label)}</span>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <span style="font-size:11px;color:var(--color-neutral-500)">Wear</span>{_gear_indicator("wear", wear, _WEAR_LABELS)}
+          <span style="font-size:11px;color:var(--color-neutral-500)">Service</span>{_gear_indicator("service", service, _SERVICE_LABELS)}
         </div>
         <div style="height:6px;border-radius:99px;background:var(--color-neutral-800);overflow:hidden">
           <div style="height:100%;border-radius:99px;background:{color};width:{pct:.0f}%"></div>
@@ -3467,10 +3540,10 @@ def _gear_bike_block(g: dict, linkable_gear: list[dict], token: str | None, is_f
         )
         list_html = f"""
         <div style="overflow-x:auto">
-          <div style="min-width:620px">
+          <div style="min-width:700px">
             <div class="gt-comp-grid" style="padding:4px 10px 8px;font-size:10px;text-transform:uppercase;
                 letter-spacing:.05em;color:var(--color-neutral-500)">
-              <div>Component</div><div>Last Serviced</div><div>KMs Used</div><div>Lifespan</div><div>Status</div>
+              <div>Component</div><div>Last Serviced</div><div>KMs Used</div><div>Lifespan</div><div>Wear</div><div>Service</div>
             </div>
             <div style="display:flex;flex-direction:column;gap:4px">{rows_html}</div>
           </div>
@@ -3596,6 +3669,7 @@ def _panel_gear(data: dict, token: str | None = None, error: str | None = None) 
       </div>
       <div>
         <div class="section-title">Bike Component Tracker</div>
+        {_gear_legend()}
         {bikes_html}
       </div>
       {history_html}

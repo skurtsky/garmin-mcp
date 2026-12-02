@@ -61,15 +61,18 @@ def _metric_daily(trends: dict, key: str) -> dict[str, float]:
 def _chart_svg(win: list[dict], ti: int, race_idx: int | None) -> str:
     n = len(win)
     max_v = max([max(p["fitness"], p["fatigue"]) for p in win] + [1]) * 1.1
+    f_lo, f_hi = _form_domain(win)
 
     def x(i):
-        return 0 if n == 1 else i / (n - 1) * W
+        # Each day owns an equal slot and sits at its centre, so the first and
+        # last bars sit fully inside the chart instead of straddling its edges.
+        return (i + 0.5) / n * W
 
     def y(v):
         return 8 + (1 - v / max_v) * 112
 
     def fy(f):
-        return 140 + ((25 - max(-45, min(25, f))) / 70) * 60
+        return 140 + ((f_hi - f) / (f_hi - f_lo)) * 60
 
     def line(key, a, b):
         return " ".join(f"{'L' if k else 'M'}{x(a + k):.1f} {y(p[key]):.1f}" for k, p in enumerate(win[a:b + 1]))
@@ -77,8 +80,9 @@ def _chart_svg(win: list[dict], ti: int, race_idx: int | None) -> str:
     last = n - 1
     ctl, atl = line("fitness", 0, ti), line("fatigue", 0, ti)
     ctl_p, atl_p = (line("fitness", ti, last), line("fatigue", ti, last)) if last > ti else ("", "")
-    area = f"{ctl} L{x(ti):.1f} 120 L0 120 Z"
-    bw = max(1.0, (W / n) * 0.7)
+    area = f"{ctl} L{x(ti):.1f} 120 L{x(0):.1f} 120 Z"
+    slot = W / n
+    bw = max(1.0, slot * 0.7)
     bars = {}
     for i, p in enumerate(win):
         color = training_load.form_zone(p["form"])["color"]
@@ -109,8 +113,35 @@ def _chart_svg(win: list[dict], ti: int, race_idx: int | None) -> str:
                     'stroke-width="1.5" vector-effect="non-scaling-stroke"/>')
     kids.append(f'<line class="ff-hover" x1="0" x2="0" y1="0" y2="{H}" style="stroke:var(--color-text)" stroke-width="1" opacity="0" '
                 'vector-effect="non-scaling-stroke"/>')
+    # One transparent hit slot per day: hovering it shows every value for that
+    # day as a native tooltip (the readout above the chart tracks it too).
+    for i, p in enumerate(win):
+        tip = (f"{_dow_mon_day(p['date'])}{' (planned)' if p['projected'] else ''}: "
+               f"load {p['load']} · fitness {round(p['fitness'])} · fatigue {round(p['fatigue'])} · form {_signed(round(p['form']))}")
+        kids.append(f'<rect class="ff-slot" x="{i * slot:.1f}" y="0" width="{slot:.1f}" height="{H}" fill="transparent">'
+                    f'<title>{_e(tip)}</title></rect>')
+    # No overflow:visible — nothing may draw outside the chart box.
     return (f'<svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" class="ff-svg" '
-            f'style="width:100%;height:{H}px;display:block;overflow:visible">{"".join(kids)}</svg>')
+            f'style="width:100%;height:{H}px;display:block;overflow:hidden">{"".join(kids)}</svg>')
+
+
+def _form_domain(win: list[dict]) -> tuple[float, float]:
+    """Form axis range: the usual -45..25 band widened to hold every value."""
+    forms = [p["form"] for p in win]
+    return min([-45] + forms), max([25] + forms)
+
+
+def _y_axis(win: list[dict]) -> str:
+    """HTML y-axis labels for both panels of the chart (the SVG is stretched,
+    so text lives outside it). Positions are in px: the svg is H px tall."""
+    max_v = max([max(p["fitness"], p["fatigue"]) for p in win] + [1]) * 1.1
+    f_lo, f_hi = _form_domain(win)
+    ticks = [(8 + (1 - v / max_v) * 112, str(round(v))) for v in (max_v, max_v / 2, 0)]
+    ticks += [(140 + ((f_hi - v) / (f_hi - f_lo)) * 60, _signed(round(v))) for v in (f_hi, 0, f_lo)]
+    labels = "".join(f'<span class="ff-ytick" style="top:{t:.1f}px">{label}</span>' for t, label in ticks)
+    return (f'<div class="ff-yaxis" aria-label="Y axis" style="height:{H}px">'
+            f'<span class="ff-ycap" style="top:-12px">Load</span>'
+            f'<span class="ff-ycap" style="top:122px">Form</span>{labels}</div>')
 
 
 def _form_text(form: int) -> tuple[str, str]:
@@ -168,7 +199,7 @@ def render(fit: dict | None, goal: dict | None, days: int) -> str:
     race_flag = ""
     race_leg = ""
     if race_idx is not None:
-        right = (len(win) - 1 - race_idx) / (len(win) - 1) * 100
+        right = (len(win) - race_idx - 0.5) / len(win) * 100
         race_flag = (f'<div class="ff-flag" style="right:{right:.1f}%">{_ph("flag-checkered", 12)}Race</div>')
         race_leg = (f'<span class="ff-leg"><span style="width:10px;height:7px;border:1px dashed {FRESH};'
                     f'background:color-mix(in srgb, {FRESH} 18%, transparent)"></span>Race-day target</span>')
@@ -197,11 +228,14 @@ def render(fit: dict | None, goal: dict | None, days: int) -> str:
             <div class="ff-form" style="font-size:24px;color:{form_color}">{_signed(now['form'])}</div>
             <div class="ff-form-label" style="font-size:11px;color:{form_color}">{form_label}</div></div>
         </div>
-        <div style="position:relative">
-          {race_flag}
-          <div class="ff-chart">{_chart_svg(win, ti, race_idx)}</div>
-          <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600);margin-top:4px">
-            <span>{_mon_day(first['date'])}</span><span>{end_label}</span></div>
+        <div style="position:relative;padding-top:12px">
+          {_y_axis(win)}
+          <div style="position:relative;margin-left:34px">
+            {race_flag}
+            <div class="ff-chart">{_chart_svg(win, ti, race_idx)}</div>
+            <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600);margin-top:4px">
+              <span>{_mon_day(first['date'])}</span><span>{_mon_day(win[ti]['date'])} (today)</span><span>{end_label}</span></div>
+          </div>
         </div>
         <div class="ff-legend">{zones}
           {'<span class="ff-leg"><span style="width:12px;height:0;border-top:1.5px dashed #9397ab;border-radius:0"></span>Planned</span>' if len(win) - 1 > ti else ""}
@@ -281,6 +315,7 @@ def compare(fit: dict | None, trends: dict | None, days: int) -> str:
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
           <div style="font-size:12px;color:var(--color-neutral-500)">Each line is scaled to its own range so trends can be compared. Hover to read a day.</div>
           <div class="tc-date" style="font-size:12px;color:var(--color-neutral-300)"></div></div>
+        <div class="tc-yaxis" aria-label="Y axis: each line's low and high"></div>
         <div class="tc-chart"></div>
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--color-neutral-600)">
           <span>{_mon_day(dates[0])}</span><span>{_mon_day(dates[len(dates) // 2])}</span><span>{_mon_day(dates[-1])}</span></div>
@@ -298,6 +333,8 @@ TRENDS_CSS = """
 .tc-chip.on { color:var(--color-text); border-color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); }
 .tc-chip:disabled { opacity:.4; cursor:default; }
 .tc-chart { height:340px; cursor:crosshair; }
+.tc-yaxis { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:11px; color:var(--color-neutral-500); }
+.tc-yaxis i { font-style:normal; color:var(--color-neutral-600); }
 .tc-chart svg { width:100%; height:100%; display:block; }
 .tc-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
 .tc-tile { display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:8px; background:var(--color-surface);
@@ -311,6 +348,9 @@ TRENDS_CSS = """
 .ff-key { display:flex; align-items:center; gap:5px; }
 .ff-key span { width:10px; height:2px; border-radius:2px; display:inline-block; }
 .ff-chart { position:relative; cursor:crosshair; touch-action:none; }
+.ff-yaxis { position:absolute; left:0; top:12px; width:30px; font-size:10px; color:var(--color-neutral-600); pointer-events:none; }
+.ff-ytick { position:absolute; right:0; transform:translateY(-50%); line-height:1; }
+.ff-ycap { position:absolute; left:0; font-size:9px; text-transform:uppercase; letter-spacing:.04em; color:var(--color-neutral-500); }
 .ff-flag { position:absolute; top:-2px; display:flex; align-items:center; gap:3px; font-size:10px; color:#b5abfc; z-index:1; pointer-events:none; }
 .ff-legend { display:flex; flex-wrap:wrap; gap:6px 12px; font-size:10px; color:var(--color-neutral-500); }
 .ff-leg { display:flex; align-items:center; gap:5px; }
@@ -339,10 +379,11 @@ TRENDS_JS = """
   function fmtVal(v) { return v == null ? '\u2014' : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : String(Math.round(v)); }
   document.querySelectorAll('[data-tc]').forEach(function (box) {
     var data = JSON.parse(box.querySelector('.tc-data').textContent);
-    var chart = box.querySelector('.tc-chart'), tiles = box.querySelector('.tc-tiles'), dateEl = box.querySelector('.tc-date');
+    var chart = box.querySelector('.tc-chart'), tiles = box.querySelector('.tc-tiles'), dateEl = box.querySelector('.tc-date'), yax = box.querySelector('.tc-yaxis');
     var hover = null;
-    var W = 800, H = 300, n = data.dates.length;
-    function x(i) { return i / (n - 1) * W; }
+    var W = 800, H = 300, PAD = 16, n = data.dates.length;
+    // Inset by PAD so the first/last points and stroke are never clipped at the edge.
+    function x(i) { return PAD + i / (n - 1) * (W - 2 * PAD); }
     function draw() {
       var on = data.lines.filter(function (l) { return sel.indexOf(l.key) >= 0 && l.avg !== null; });
       box.querySelectorAll('.tc-chip').forEach(function (c) { c.classList.toggle('on', sel.indexOf(c.getAttribute('data-tc-key')) >= 0); });
@@ -350,6 +391,7 @@ TRENDS_JS = """
       [20, 100, 180, 260].forEach(function (y) {
         svg += '<line x1="0" x2="' + W + '" y1="' + y + '" y2="' + y + '" stroke="var(--color-divider-soft)" vector-effect="non-scaling-stroke"></line>';
       });
+      var axis = '';
       on.forEach(function (l) {
         var present = l.vals.filter(function (v) { return v != null; });
         var lo = Math.min.apply(null, present), hi = Math.max.apply(null, present), d = '', started = false;
@@ -359,10 +401,16 @@ TRENDS_JS = """
           d += (started ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y.toFixed(1);
           started = true;
         });
+        if (hover !== null && l.vals[hover] != null) {
+          var hy = 20 + (1 - (l.vals[hover] - lo) / ((hi - lo) || 1)) * 240;
+          svg += '<circle cx="' + x(hover).toFixed(1) + '" cy="' + hy.toFixed(1) + '" r="4" fill="' + l.color + '"><title>' + l.label + ': ' + fmtVal(l.vals[hover]) + ' ' + l.unit + '</title></circle>';
+        }
+        axis += '<div class="tc-ylab" style="color:' + l.color + '"><span>' + l.label + '</span> ' + fmtVal(hi) + ' <i>high</i> · ' + fmtVal(lo) + ' <i>low</i></div>';
         svg += '<path d="' + d + '" fill="none" stroke="' + l.color + '" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>';
       });
       if (hover !== null) svg += '<line x1="' + x(hover) + '" x2="' + x(hover) + '" y1="0" y2="' + H + '" stroke="var(--color-neutral-400)" vector-effect="non-scaling-stroke"></line>';
       chart.innerHTML = svg + '</svg>';
+      if (yax) yax.innerHTML = axis;
       dateEl.textContent = hover !== null ? fmtDate(data.dates[hover]) : '';
       tiles.innerHTML = on.map(function (l) {
         var v = hover !== null ? l.vals[hover] : l.avg;
@@ -374,7 +422,8 @@ TRENDS_JS = """
     }
     function at(e) {
       var r = chart.getBoundingClientRect();
-      return Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left) / r.width * (n - 1))));
+      var f = ((e.clientX - r.left) / r.width * W - PAD) / (W - 2 * PAD);
+      return Math.max(0, Math.min(n - 1, Math.round(f * (n - 1))));
     }
     chart.addEventListener('mousemove', function (e) { var i = at(e); if (i !== hover) { hover = i; draw(); } });
     chart.addEventListener('mouseleave', function () { hover = null; draw(); });
@@ -425,7 +474,7 @@ TRENDS_JS = """
       var when = q('.ff-when');
       when.textContent = now ? when.getAttribute('data-today') : fmtDate(day.d) + ' · ' + (day.p ? 'planned ' : 'load ') + day.l;
       if (hover) {
-        var x = days.length > 1 ? (i === null ? 0 : i) / (days.length - 1) * 360 : 0;
+        var x = ((i === null ? 0 : i) + 0.5) / days.length * 360;
         hover.setAttribute('x1', x); hover.setAttribute('x2', x);
         hover.setAttribute('opacity', i === null ? 0 : 0.6);
       }
@@ -433,7 +482,7 @@ TRENDS_JS = """
     function indexFrom(e) {
       var r = chart.getBoundingClientRect();
       var cx = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
-      return Math.round(Math.max(0, Math.min(1, (cx - r.left) / r.width)) * (days.length - 1));
+      return Math.min(days.length - 1, Math.floor(Math.max(0, Math.min(1, (cx - r.left) / r.width)) * days.length));
     }
     function scrub(e) { show(indexFrom(e)); }
     chart.addEventListener('mousemove', scrub);

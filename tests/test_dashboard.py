@@ -293,6 +293,58 @@ def test_render_gear_panel_shows_overview_and_components():
     assert "400" in html  # maintenance interval
 
 
+def _gear_data_with(component):
+    base = SAMPLE["gear_status"]["gear"][0]
+    bike = {**base, "components": [component]}
+    return {**SAMPLE, "gear_status": {**SAMPLE["gear_status"],
+            "gear": [bike, *SAMPLE["gear_status"]["gear"][1:]]}}
+
+
+def _comp(usage, lifespan, service_status, lifespan_status):
+    return {**SAMPLE["gear_status"]["gear"][0]["components"][0],
+            "component_usage_km": usage, "distance_since_km": usage,
+            "lifespan_km": lifespan, "lifespan_status": lifespan_status,
+            "km_until_replacement": round(lifespan - usage, 1),
+            "status": service_status,
+            "services": [{"id": "svc-1", "component_id": 1, "service_type": "Lube",
+                          "service_interval_km": 400.0, "last_serviced": "2026-01-01",
+                          "km_until_next_service": -104.9, "status": service_status}]}
+
+
+def _indicators(html, kind):
+    import re
+    return re.findall(r'gt-ind-%s" data-status="(\w+)"' % kind, html)
+
+
+def test_gear_low_wear_with_overdue_service_separates_indicators():
+    """Issue #171: 38% worn + overdue lube => wear not red, service red."""
+    html = dashboard.render_dashboard_html(
+        _gear_data_with(_comp(1318.2, 3500.0, "red", "green")))
+    assert _indicators(html, "wear") and set(_indicators(html, "wear")) == {"green"}
+    assert "red" in _indicators(html, "service")
+    assert "Due now" in html
+
+
+def test_gear_component_past_wear_limit_shows_wear_red():
+    html = dashboard.render_dashboard_html(
+        _gear_data_with(_comp(3098.9, 3000.0, "red", "red")))
+    assert set(_indicators(html, "wear")) == {"red"}
+
+
+def test_gear_wear_status_derived_when_lifespan_status_missing():
+    c = _comp(1318.2, 3500.0, "red", "green")
+    del c["lifespan_status"]
+    assert dashboard._gear_wear_status(c) == "green"
+    assert dashboard._gear_service_status(c) == "red"
+
+
+def test_gear_panel_has_legend_explaining_wear_and_service():
+    html = dashboard.render_dashboard_html(SAMPLE)
+    assert 'class="gt-legend"' in html
+    assert "Wear" in html and "Service" in html
+    assert "Red past limit" in html and "Red due / overdue" in html
+
+
 def test_render_gear_panel_shows_maintenance_log_from_data():
     """The log comes from gear_status["maintenance_log"] (populated by
     build_gear_status), not a live gear_tracker call — the gear_db fixture
@@ -1784,3 +1836,139 @@ def test_stale_refresh_waits_for_every_open_overlay():
     assert "applyWhenIdle" in js and "location.reload(); return; }        // now served" not in js
     source = open(dashboard.__file__, encoding="utf-8").read()
     assert source.count("__reloadKeepingScroll()") >= 3             # refresh, workout close, FTP save
+
+
+# ── Issue 168: one sleep / HRV source for every card on Today ────────────────
+
+def _stub_live_sections(monkeypatch, sleep_for):
+    from tools import health, activities, trends, performance, profile, challenges
+
+    monkeypatch.setattr(health, "get_daily_readiness", lambda d: {"hrv": {"last_night_avg": 49}})
+    monkeypatch.setattr(health, "get_daily_health", lambda d: {})
+    monkeypatch.setattr(health, "get_sleep", sleep_for)
+    monkeypatch.setattr(health, "get_training_readiness", lambda d: {})
+    monkeypatch.setattr(health, "get_training_status", lambda d: {})
+    monkeypatch.setattr(activities, "get_activities", lambda limit=20: [])
+    monkeypatch.setattr(activities, "get_weekly_summary", lambda **k: {"total_activities": 0})
+    monkeypatch.setattr(trends, "get_trends", lambda period, metrics: {"period": period, "days": 30, "metrics": {}})
+    monkeypatch.setattr(performance, "get_personal_records", lambda: {})
+    monkeypatch.setattr(profile, "get_athlete_profile", lambda: {})
+    monkeypatch.setattr(challenges, "get_active_goals", lambda: [])
+    monkeypatch.setattr(dashboard, "_fetch_last_sync", lambda: {})
+
+
+def test_stale_cached_sleep_from_an_earlier_day_never_reaches_today(monkeypatch):
+    """The cache entry for a previous day's sleep (8h45 / 86) must not be served
+    on the first load of the next day, even though it is long past its TTL."""
+    from datetime import datetime, timezone
+
+    nights = {"2026-11-25": {"date": "2026-11-25", "total_sleep_hrs": 8.75, "sleep_score": 86},
+              "2026-11-26": {"date": "2026-11-26", "total_sleep_hrs": 7.88, "sleep_score": 64}}
+    _stub_live_sections(monkeypatch, lambda d: nights[d])
+    clock = {"now": datetime(2026, 11, 25, 9, tzinfo=timezone.utc)}
+    monkeypatch.setattr(dashboard, "_local_now", lambda: clock["now"])
+    monkeypatch.setattr(dashboard._bg_executor, "submit", lambda *a, **k: None)  # no background refresh
+
+    assert dashboard.build_dashboard_data()["sleep"]["sleep_score"] == 86
+    clock["now"] = datetime(2026, 11, 26, 9, tzinfo=timezone.utc)
+    data = dashboard.build_dashboard_data()          # first load of the new day
+    assert data["date"] == "2026-11-26"
+    assert data["sleep"]["sleep_score"] == 64 and data["sleep"]["total_sleep_hrs"] == 7.88
+
+
+def test_sleep_payload_for_another_night_is_dropped():
+    data = {"date": "2026-11-26", "sleep": {"date": "2026-11-25", "total_sleep_hrs": 8.75, "sleep_score": 86}}
+    dashboard._drop_mismatched_sleep(data)
+    assert data["sleep"] is None and data["sleep_err"]
+    ok = {"date": "2026-11-26", "sleep": {"date": "2026-11-26", "sleep_score": 64}}
+    dashboard._drop_mismatched_sleep(ok)
+    assert ok["sleep"]["sleep_score"] == 64
+
+
+def test_today_sleep_and_hrv_figures_agree_across_cards():
+    data = dict(SAMPLE)
+    data["sleep"] = {"date": data.get("date"), "total_sleep_hrs": 7.88, "sleep_score": 64,
+                     "sleep_need_hrs": 8.0, "deep_sleep_hrs": 1.0, "light_sleep_hrs": 4.5,
+                     "rem_sleep_hrs": 1.8, "awake_hrs": 0.5}
+    data["readiness"] = {**(data.get("readiness") or {}), "hrv": {"last_night_avg": 49, "status": "BALANCED"}}
+    html = dashboard.render_dashboard_html(data)
+    assert "7h53" in html and "8h45" not in html
+    assert not re.search(r"HRV[^<]{0,40}\b78\b", html)
+    assert set(re.findall(r"HRV</[^>]+>\s*<[^>]+>(\d+)", html)) <= {"49"}
+# ── Trends charts: no clipping, axes, tooltips (issue 167) ──────────────────
+
+def _load_chart_html(forms=None, days=14):
+    from datetime import date, timedelta
+    from tools import dashboard_trends as dt, training_load
+    today = date(2026, 12, 2)
+    loads = {(today - timedelta(days=i)).isoformat(): 60 + (i % 4) * 30 for i in range(100)}
+    plan = {(today + timedelta(days=i)).isoformat(): 90 for i in range(1, 15)}
+    series = training_load.fitness_series(loads, today - timedelta(days=89), today + timedelta(days=30), today, plan)
+    if forms:
+        for p, f in zip(series, forms):
+            p["form"] = f
+    return dt, dt.render({"today": today.isoformat(), "series": series}, None, days), series
+
+
+def test_load_chart_domain_includes_every_series_value():
+    from tools import dashboard_trends as dt
+    # Extreme form values must widen the domain, not be clamped or drawn off-chart.
+    _, html, series = _load_chart_html(forms=[-90] * 5 + [60] * 5)
+    win, _ = dt.window(series, "2026-12-02", 14)
+    lo, hi = dt._form_domain(win)
+    assert lo <= min(p["form"] for p in win) and hi >= max(p["form"] for p in win)
+    svg = re.search(r'<svg viewBox="0 0 360 200".*?</svg>', html, re.S).group(0)
+    # every line vertex and every form bar (top and bottom) lies inside the chart box
+    ys = [float(v) for v in re.findall(r"[ML][\d.]+ ([\d.]+)", svg)]
+    for m in re.finditer(r"M[\d.]+ ([\d.]+)h[\d.]+v([\d.]+)h", svg):
+        ys += [float(m.group(1)), float(m.group(1)) + float(m.group(2))]
+    assert ys and all(0 <= y <= dt.H for y in ys)
+    # the load axis tops out above the highest fitness/fatigue value
+    top = max(max(p["fitness"], p["fatigue"]) for p in win)
+    assert f">{round(top * 1.1)}</span>" in html
+
+
+def test_load_chart_has_labelled_y_axis_and_dates():
+    _, html, _ = _load_chart_html()
+    assert 'class="ff-yaxis"' in html and html.count("ff-ytick") >= 6
+    assert ">Load<" in html and ">Form<" in html
+    assert "(today)" in html and "(planned)" in html
+
+
+def test_load_chart_has_per_day_tooltips():
+    _, html, _ = _load_chart_html()
+    tips = re.findall(r'<rect class="ff-slot"[^>]*><title>(.*?)</title>', html)
+    assert len(tips) == 14 + 14
+    assert all("fitness" in t and "fatigue" in t and "form" in t and "load" in t for t in tips)
+    assert "(planned)" in tips[-1]
+
+
+def test_load_chart_bars_inset_within_chart_padding():
+    from tools import dashboard_trends as dt
+    _, html, _ = _load_chart_html()
+    svg = re.search(r'<svg viewBox="0 0 360 200".*?</svg>', html, re.S).group(0)
+    assert "overflow:visible" not in svg
+    xs = []
+    for d in re.findall(r'<path d="(M[^"]*h[^"]*)"', svg):
+        for m in re.finditer(r"M([\d.]+) [\d.]+h([\d.]+)", d):
+            xs += [float(m.group(1)), float(m.group(1)) + float(m.group(2))]
+    assert xs and min(xs) > 0 and max(xs) < dt.W      # first/last bar fully inside the edges
+
+
+@pytest.mark.parametrize("days", [14, 30, 90])
+def test_metric_cards_stay_inside_viewbox_and_label_axes(days):
+    series = {"unit": "ms", "daily": [{"date": f"2026-09-{(i % 28) + 1:02d}", "value": 20 + (i * 37) % 90}
+                                       for i in range(days)]}
+    c = dashboard._chart(series, "HRV", "ms", False, days, chart_id="c1")
+    assert all(0 <= x <= 300 and 0 <= y <= 78 for x, y in
+               ((p["x"], p["y"]) for p in __import__("json").loads(__import__("html").unescape(c["points_json"]))))
+    assert c["lo"] and c["hi"] and c["d0"] and c["d1"]
+    card = dashboard._chart_card_html(c)
+    assert "chart-ymax" in card and "chart-ymin" in card and "chart-xaxis" in card
+    assert "data-points=" in card and "chart-hit" in card      # hover tooltip data
+
+
+def test_compare_chart_insets_lines_and_labels_axis():
+    from tools import dashboard_trends as dt
+    assert "PAD" in dt.TRENDS_JS and "tc-yaxis" in dt.TRENDS_JS
+    assert "<title>" in dt.TRENDS_JS                           # hover value markup
