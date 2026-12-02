@@ -1191,8 +1191,10 @@ def earned_badges() -> list:
 @mcp.tool()
 def adhoc_challenges(limit: int = 100) -> list:
     """
-    Get the athlete's ad-hoc / community challenges — name, description,
-    date range, personal ranking, and number of players.
+    Get the athlete's active challenges — joined-but-not-completed monthly
+    badge challenges (e.g. "July Gains") and in-progress virtual challenges:
+    name, date range, progress vs target, and points. 'kind' is 'badge' or
+    'virtual'.
 
     Note: current race time predictions are available via the separate
     performance_predictions tool.

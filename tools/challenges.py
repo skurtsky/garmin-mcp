@@ -73,9 +73,11 @@ def get_earned_badges() -> list[dict]:
     return badges
 
 
-def get_adhoc_challenges(limit: int = 100) -> list[dict]:
+def get_historical_adhoc_challenges(limit: int = 100) -> list[dict]:
     """
-    Get the athlete's ad-hoc / community challenges.
+    Get the athlete's community-created ad-hoc challenges (Garmin's
+    /adHocChallenge/historical endpoint). This is NOT where monthly badge
+    challenges live — see get_adhoc_challenges for those.
 
     Args:
         limit: Maximum number of challenges to return (default 100).
@@ -115,3 +117,78 @@ def get_adhoc_challenges(limit: int = 100) -> list[dict]:
         })
 
     return challenges
+
+
+def _as_list(raw) -> list:
+    """Garmin returns these endpoints as a bare list, or a dict wrapping one."""
+    if isinstance(raw, list):
+        return raw
+    if isinstance(raw, dict):
+        for key in ('badgeChallenges', 'challenges', 'virtualChallenges'):
+            if isinstance(raw.get(key), list):
+                return raw[key]
+        return next((v for v in raw.values() if isinstance(v, list)), [])
+    return []
+
+
+def _progress_pct(current, target):
+    if target and current is not None:
+        return round(current / target * 100, 1)
+    return None
+
+
+def get_adhoc_challenges(limit: int = 100) -> list[dict]:
+    """
+    Get the athlete's active challenges: joined-but-not-completed badge
+    challenges (monthly challenges such as "July Gains") plus in-progress
+    virtual challenges. Each entry has a 'kind' of 'badge' or 'virtual'.
+
+    Available-to-join challenges are deliberately not included.
+
+    Args:
+        limit: Maximum number of challenges to return (default 100).
+    """
+    client = get_client()
+    badge_raw = _as_list(client.get_non_completed_badge_challenges(1, limit))
+    virtual_raw = _as_list(client.get_inprogress_virtual_challenges(1, limit))
+
+    challenges = []
+    for c in badge_raw:
+        current = c.get('badgeProgressValue')
+        target = c.get('badgeTargetValue')
+        challenges.append({
+            'kind':         'badge',
+            'id':           c.get('badgeChallengeId') or c.get('badgeId'),
+            'uuid':         c.get('uuid'),
+            'name':         c.get('badgeChallengeName') or c.get('badgeName'),
+            'key':          c.get('badgeKey'),
+            'start_date':   c.get('startDate'),
+            'end_date':     c.get('endDate'),
+            'current_value': current,
+            'target_value': target,
+            'progress_pct': _progress_pct(current, target),
+            'points':       c.get('badgePoints'),
+            'user_joined':  c.get('userJoined'),
+            'joinable':     c.get('joinable'),
+        })
+
+    for c in virtual_raw:
+        current = c.get('progressValue') if c.get('progressValue') is not None else c.get('badgeProgressValue')
+        target = c.get('targetValue') if c.get('targetValue') is not None else c.get('badgeTargetValue')
+        challenges.append({
+            'kind':         'virtual',
+            'id':           c.get('challengeId') or c.get('id') or c.get('badgeChallengeId'),
+            'uuid':         c.get('uuid'),
+            'name':         c.get('challengeName') or c.get('name') or c.get('badgeChallengeName'),
+            'key':          c.get('badgeKey'),
+            'start_date':   c.get('startDate'),
+            'end_date':     c.get('endDate'),
+            'current_value': current,
+            'target_value': target,
+            'progress_pct': _progress_pct(current, target),
+            'points':       c.get('badgePoints'),
+            'user_joined':  c.get('userJoined'),
+            'joinable':     c.get('joinable'),
+        })
+
+    return challenges[:limit]
