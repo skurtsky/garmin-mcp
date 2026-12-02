@@ -293,6 +293,58 @@ def test_render_gear_panel_shows_overview_and_components():
     assert "400" in html  # maintenance interval
 
 
+def _gear_data_with(component):
+    base = SAMPLE["gear_status"]["gear"][0]
+    bike = {**base, "components": [component]}
+    return {**SAMPLE, "gear_status": {**SAMPLE["gear_status"],
+            "gear": [bike, *SAMPLE["gear_status"]["gear"][1:]]}}
+
+
+def _comp(usage, lifespan, service_status, lifespan_status):
+    return {**SAMPLE["gear_status"]["gear"][0]["components"][0],
+            "component_usage_km": usage, "distance_since_km": usage,
+            "lifespan_km": lifespan, "lifespan_status": lifespan_status,
+            "km_until_replacement": round(lifespan - usage, 1),
+            "status": service_status,
+            "services": [{"id": "svc-1", "component_id": 1, "service_type": "Lube",
+                          "service_interval_km": 400.0, "last_serviced": "2026-01-01",
+                          "km_until_next_service": -104.9, "status": service_status}]}
+
+
+def _indicators(html, kind):
+    import re
+    return re.findall(r'gt-ind-%s" data-status="(\w+)"' % kind, html)
+
+
+def test_gear_low_wear_with_overdue_service_separates_indicators():
+    """Issue #171: 38% worn + overdue lube => wear not red, service red."""
+    html = dashboard.render_dashboard_html(
+        _gear_data_with(_comp(1318.2, 3500.0, "red", "green")))
+    assert _indicators(html, "wear") and set(_indicators(html, "wear")) == {"green"}
+    assert "red" in _indicators(html, "service")
+    assert "Due now" in html
+
+
+def test_gear_component_past_wear_limit_shows_wear_red():
+    html = dashboard.render_dashboard_html(
+        _gear_data_with(_comp(3098.9, 3000.0, "red", "red")))
+    assert set(_indicators(html, "wear")) == {"red"}
+
+
+def test_gear_wear_status_derived_when_lifespan_status_missing():
+    c = _comp(1318.2, 3500.0, "red", "green")
+    del c["lifespan_status"]
+    assert dashboard._gear_wear_status(c) == "green"
+    assert dashboard._gear_service_status(c) == "red"
+
+
+def test_gear_panel_has_legend_explaining_wear_and_service():
+    html = dashboard.render_dashboard_html(SAMPLE)
+    assert 'class="gt-legend"' in html
+    assert "Wear" in html and "Service" in html
+    assert "Red past limit" in html and "Red due / overdue" in html
+
+
 def test_render_gear_panel_shows_maintenance_log_from_data():
     """The log comes from gear_status["maintenance_log"] (populated by
     build_gear_status), not a live gear_tracker call — the gear_db fixture
