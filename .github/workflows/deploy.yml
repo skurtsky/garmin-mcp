@@ -70,6 +70,27 @@ jobs:
               --image ${{ needs.build-and-push.outputs.image }} \
               --set-env-vars DEPLOY_TIME="$(date +%Y%m%d%H%M%S)"
 
+      # CARTO Basemaps key for the activity map (#166). Stored as a Container
+      # Apps secret and exposed to the app as CARTO_BASEMAPS_API_KEY via
+      # secretref, so the value never appears as a plain env var. Skips
+      # cleanly until the CARTO_BASEMAPS_API_KEY GitHub secret is set.
+      - name: Set CARTO Basemaps API key
+        uses: azure/CLI@v2
+        with:
+          inlineScript: |
+            if [ -n "${{ secrets.CARTO_BASEMAPS_API_KEY }}" ]; then
+              az containerapp secret set \
+                --name ${{ env.CONTAINER_APP_NAME }} \
+                --resource-group ${{ env.RESOURCE_GROUP }} \
+                --secrets carto-basemaps-api-key="${{ secrets.CARTO_BASEMAPS_API_KEY }}"
+              az containerapp update \
+                --name ${{ env.CONTAINER_APP_NAME }} \
+                --resource-group ${{ env.RESOURCE_GROUP }} \
+                --set-env-vars CARTO_BASEMAPS_API_KEY=secretref:carto-basemaps-api-key
+            else
+              echo "CARTO_BASEMAPS_API_KEY GitHub secret not set — skipping"
+            fi
+
       - name: Update Sync Job with new image
         uses: azure/CLI@v2
         with:

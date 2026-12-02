@@ -1843,3 +1843,80 @@ def test_today_sleep_and_hrv_figures_agree_across_cards():
     assert "7h53" in html and "8h45" not in html
     assert not re.search(r"HRV[^<]{0,40}\b78\b", html)
     assert set(re.findall(r"HRV</[^>]+>\s*<[^>]+>(\d+)", html)) <= {"49"}
+# ── Trends charts: no clipping, axes, tooltips (issue 167) ──────────────────
+
+def _load_chart_html(forms=None, days=14):
+    from datetime import date, timedelta
+    from tools import dashboard_trends as dt, training_load
+    today = date(2026, 12, 2)
+    loads = {(today - timedelta(days=i)).isoformat(): 60 + (i % 4) * 30 for i in range(100)}
+    plan = {(today + timedelta(days=i)).isoformat(): 90 for i in range(1, 15)}
+    series = training_load.fitness_series(loads, today - timedelta(days=89), today + timedelta(days=30), today, plan)
+    if forms:
+        for p, f in zip(series, forms):
+            p["form"] = f
+    return dt, dt.render({"today": today.isoformat(), "series": series}, None, days), series
+
+
+def test_load_chart_domain_includes_every_series_value():
+    from tools import dashboard_trends as dt
+    # Extreme form values must widen the domain, not be clamped or drawn off-chart.
+    _, html, series = _load_chart_html(forms=[-90] * 5 + [60] * 5)
+    win, _ = dt.window(series, "2026-12-02", 14)
+    lo, hi = dt._form_domain(win)
+    assert lo <= min(p["form"] for p in win) and hi >= max(p["form"] for p in win)
+    svg = re.search(r'<svg viewBox="0 0 360 200".*?</svg>', html, re.S).group(0)
+    # every line vertex and every form bar (top and bottom) lies inside the chart box
+    ys = [float(v) for v in re.findall(r"[ML][\d.]+ ([\d.]+)", svg)]
+    for m in re.finditer(r"M[\d.]+ ([\d.]+)h[\d.]+v([\d.]+)h", svg):
+        ys += [float(m.group(1)), float(m.group(1)) + float(m.group(2))]
+    assert ys and all(0 <= y <= dt.H for y in ys)
+    # the load axis tops out above the highest fitness/fatigue value
+    top = max(max(p["fitness"], p["fatigue"]) for p in win)
+    assert f">{round(top * 1.1)}</span>" in html
+
+
+def test_load_chart_has_labelled_y_axis_and_dates():
+    _, html, _ = _load_chart_html()
+    assert 'class="ff-yaxis"' in html and html.count("ff-ytick") >= 6
+    assert ">Load<" in html and ">Form<" in html
+    assert "(today)" in html and "(planned)" in html
+
+
+def test_load_chart_has_per_day_tooltips():
+    _, html, _ = _load_chart_html()
+    tips = re.findall(r'<rect class="ff-slot"[^>]*><title>(.*?)</title>', html)
+    assert len(tips) == 14 + 14
+    assert all("fitness" in t and "fatigue" in t and "form" in t and "load" in t for t in tips)
+    assert "(planned)" in tips[-1]
+
+
+def test_load_chart_bars_inset_within_chart_padding():
+    from tools import dashboard_trends as dt
+    _, html, _ = _load_chart_html()
+    svg = re.search(r'<svg viewBox="0 0 360 200".*?</svg>', html, re.S).group(0)
+    assert "overflow:visible" not in svg
+    xs = []
+    for d in re.findall(r'<path d="(M[^"]*h[^"]*)"', svg):
+        for m in re.finditer(r"M([\d.]+) [\d.]+h([\d.]+)", d):
+            xs += [float(m.group(1)), float(m.group(1)) + float(m.group(2))]
+    assert xs and min(xs) > 0 and max(xs) < dt.W      # first/last bar fully inside the edges
+
+
+@pytest.mark.parametrize("days", [14, 30, 90])
+def test_metric_cards_stay_inside_viewbox_and_label_axes(days):
+    series = {"unit": "ms", "daily": [{"date": f"2026-09-{(i % 28) + 1:02d}", "value": 20 + (i * 37) % 90}
+                                       for i in range(days)]}
+    c = dashboard._chart(series, "HRV", "ms", False, days, chart_id="c1")
+    assert all(0 <= x <= 300 and 0 <= y <= 78 for x, y in
+               ((p["x"], p["y"]) for p in __import__("json").loads(__import__("html").unescape(c["points_json"]))))
+    assert c["lo"] and c["hi"] and c["d0"] and c["d1"]
+    card = dashboard._chart_card_html(c)
+    assert "chart-ymax" in card and "chart-ymin" in card and "chart-xaxis" in card
+    assert "data-points=" in card and "chart-hit" in card      # hover tooltip data
+
+
+def test_compare_chart_insets_lines_and_labels_axis():
+    from tools import dashboard_trends as dt
+    assert "PAD" in dt.TRENDS_JS and "tc-yaxis" in dt.TRENDS_JS
+    assert "<title>" in dt.TRENDS_JS                           # hover value markup

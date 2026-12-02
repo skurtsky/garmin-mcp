@@ -932,6 +932,7 @@ def _chart(series: dict, label: str, unit: str, lower_better: bool, days: int,
         "label": label, "unit": unit,
         "value": f(s["avg"]), "current": f(s["last"]), "avg": f(s["avg"]),
         "lo": f(s["min"]), "hi": f(s["max"]),
+        "d0": _short_date(sliced[0].get("date")) or "", "d1": _short_date(sliced[-1].get("date")) or "",
         "delta": delta_str,
         "avgY": s["avgY"], "line": s["line"], "area": s["area"],
         "stroke": stroke or "var(--color-accent)", "fill": fill or "url(#gArea)",
@@ -2813,6 +2814,9 @@ def _chart_card_html(c: dict) -> str:
         <div style="font-size:11px;color:var(--color-neutral-500)">{html.escape(c["unit"])}</div>
         <div class="cc-tag" style="font-size:11px;color:var(--color-neutral-500);margin-left:auto" data-avg="avg">avg</div>
       </div>
+      <div style="position:relative">
+      <span class="chart-ymax" style="position:absolute;left:0;top:0;font-size:9px;line-height:1;color:var(--color-neutral-600);pointer-events:none">{c["hi"]}</span>
+      <span class="chart-ymin" style="position:absolute;left:0;bottom:0;font-size:9px;line-height:1;color:var(--color-neutral-600);pointer-events:none">{c["lo"]}</span>
       <svg class="js-linechart" id="{c["id"]}" data-points="{c["points_json"]}"
           viewBox="0 0 300 78" preserveAspectRatio="none" style="width:100%;height:66px;display:block">
         <path d="{c["area"]}" fill="{c["fill"]}"></path>
@@ -2822,8 +2826,9 @@ def _chart_card_html(c: dict) -> str:
         <circle class="chart-dot" cx="0" cy="0" r="3" fill="{c["stroke"]}" stroke="var(--color-bg)" stroke-width="1.5" style="opacity:0;pointer-events:none"></circle>
         <rect class="chart-hit" x="0" y="0" width="300" height="78" style="fill:transparent;pointer-events:all;cursor:crosshair"></rect>
       </svg>
-      <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600)">
-        <span>{c["lo"]}</span><span>today {c["current"]}</span><span>{c["hi"]}</span>
+      </div>
+      <div class="chart-xaxis" style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600)">
+        <span>{html.escape(c["d0"])}</span><span>today {c["current"]}</span><span>{html.escape(c["d1"])}</span>
       </div>
     </div>"""
 
