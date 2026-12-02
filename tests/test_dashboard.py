@@ -1784,3 +1784,62 @@ def test_stale_refresh_waits_for_every_open_overlay():
     assert "applyWhenIdle" in js and "location.reload(); return; }        // now served" not in js
     source = open(dashboard.__file__, encoding="utf-8").read()
     assert source.count("__reloadKeepingScroll()") >= 3             # refresh, workout close, FTP save
+
+
+# ── Issue 168: one sleep / HRV source for every card on Today ────────────────
+
+def _stub_live_sections(monkeypatch, sleep_for):
+    from tools import health, activities, trends, performance, profile, challenges
+
+    monkeypatch.setattr(health, "get_daily_readiness", lambda d: {"hrv": {"last_night_avg": 49}})
+    monkeypatch.setattr(health, "get_daily_health", lambda d: {})
+    monkeypatch.setattr(health, "get_sleep", sleep_for)
+    monkeypatch.setattr(health, "get_training_readiness", lambda d: {})
+    monkeypatch.setattr(health, "get_training_status", lambda d: {})
+    monkeypatch.setattr(activities, "get_activities", lambda limit=20: [])
+    monkeypatch.setattr(activities, "get_weekly_summary", lambda **k: {"total_activities": 0})
+    monkeypatch.setattr(trends, "get_trends", lambda period, metrics: {"period": period, "days": 30, "metrics": {}})
+    monkeypatch.setattr(performance, "get_personal_records", lambda: {})
+    monkeypatch.setattr(profile, "get_athlete_profile", lambda: {})
+    monkeypatch.setattr(challenges, "get_active_goals", lambda: [])
+    monkeypatch.setattr(dashboard, "_fetch_last_sync", lambda: {})
+
+
+def test_stale_cached_sleep_from_an_earlier_day_never_reaches_today(monkeypatch):
+    """The cache entry for a previous day's sleep (8h45 / 86) must not be served
+    on the first load of the next day, even though it is long past its TTL."""
+    from datetime import datetime, timezone
+
+    nights = {"2026-11-25": {"date": "2026-11-25", "total_sleep_hrs": 8.75, "sleep_score": 86},
+              "2026-11-26": {"date": "2026-11-26", "total_sleep_hrs": 7.88, "sleep_score": 64}}
+    _stub_live_sections(monkeypatch, lambda d: nights[d])
+    clock = {"now": datetime(2026, 11, 25, 9, tzinfo=timezone.utc)}
+    monkeypatch.setattr(dashboard, "_local_now", lambda: clock["now"])
+    monkeypatch.setattr(dashboard._bg_executor, "submit", lambda *a, **k: None)  # no background refresh
+
+    assert dashboard.build_dashboard_data()["sleep"]["sleep_score"] == 86
+    clock["now"] = datetime(2026, 11, 26, 9, tzinfo=timezone.utc)
+    data = dashboard.build_dashboard_data()          # first load of the new day
+    assert data["date"] == "2026-11-26"
+    assert data["sleep"]["sleep_score"] == 64 and data["sleep"]["total_sleep_hrs"] == 7.88
+
+
+def test_sleep_payload_for_another_night_is_dropped():
+    data = {"date": "2026-11-26", "sleep": {"date": "2026-11-25", "total_sleep_hrs": 8.75, "sleep_score": 86}}
+    dashboard._drop_mismatched_sleep(data)
+    assert data["sleep"] is None and data["sleep_err"]
+    ok = {"date": "2026-11-26", "sleep": {"date": "2026-11-26", "sleep_score": 64}}
+    dashboard._drop_mismatched_sleep(ok)
+    assert ok["sleep"]["sleep_score"] == 64
+
+
+def test_today_sleep_and_hrv_figures_agree_across_cards():
+    data = dict(SAMPLE)
+    data["sleep"] = {"date": data.get("date"), "total_sleep_hrs": 7.88, "sleep_score": 64,
+                     "sleep_need_hrs": 8.0, "deep_sleep_hrs": 1.0, "light_sleep_hrs": 4.5,
+                     "rem_sleep_hrs": 1.8, "awake_hrs": 0.5}
+    data["readiness"] = {**(data.get("readiness") or {}), "hrv": {"last_night_avg": 49, "status": "BALANCED"}}
+    html = dashboard.render_dashboard_html(data)
+    assert "7h53" in html and "8h45" not in html
+    assert not re.search(r"HRV[^<]{0,40}\b78\b", html)
+    assert set(re.findall(r"HRV</[^>]+>\s*<[^>]+>(\d+)", html)) <= {"49"}

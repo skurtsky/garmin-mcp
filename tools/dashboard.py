@@ -115,6 +115,20 @@ _refresh_in_progress: set[str] = set()
 _bg_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cache-refresh")
 
 
+_PER_DAY_SECTIONS = ("readiness", "health", "sleep", "training")
+
+
+def _drop_mismatched_sleep(data: dict) -> None:
+    """One sleep source per date (issue 168): a sleep payload that names a
+    different night than the day being shown is dropped rather than rendered,
+    so no card can show sleep / HRV that disagrees with Readiness."""
+    sleep = data.get("sleep")
+    if isinstance(sleep, dict) and sleep.get("date") and str(sleep["date"])[:10] != data.get("date"):
+        logger.warning("Dropping sleep payload for %s; Today is showing %s", sleep["date"], data.get("date"))
+        data["sleep"] = None
+        data["sleep_err"] = "sleep data is for a different night"
+
+
 def _activity_week_cache_key(week_offset: int) -> str:
     return "week" if week_offset == 0 else f"week@offset={week_offset}"
 
@@ -235,7 +249,8 @@ def _get_cached(key: str, ttl: int | None = None) -> tuple[object | None, str | 
         if entry is None:
             return None, None, False
         ts, value, err = entry
-        ttl = ttl if ttl is not None else _SECTION_CACHE_TTLS.get(key, 120)
+        # per-day keys look like "sleep:2026-12-02" — the TTL is the section's
+        ttl = ttl if ttl is not None else _SECTION_CACHE_TTLS.get(key.split(":", 1)[0], 120)
         return value, err, (time.monotonic() - ts) < ttl
 
 
@@ -437,6 +452,7 @@ def _build_dashboard_data_from_db(week_offset: int = 0, day: date | None = None)
             "redesign": redesign or {},
             **_activity_bundle(week_offset, activity_week_data, real_today),
         }
+        _drop_mismatched_sleep(data)
         return data
     except Exception as e:
         logger.warning(f"DB read failed, falling back to Garmin: {e}")
@@ -505,9 +521,12 @@ def build_dashboard_data(week_offset: int = 0, day: date | None = None) -> dict:
     # _activity_week_cache_key) so a different past week never serves stale
     # data cached under a different offset.
     cache_keys = {key: key for key in tasks}
-    if day:   # the per-day sections must not share a cache entry with today's
-        for key in ("readiness", "health", "sleep", "training"):
-            cache_keys[key] = f"{key}:{today}"
+    # The per-day sections are cached per *date*, today included: an undated
+    # "sleep" entry survives midnight and stale-while-revalidate would serve
+    # yesterday's (or an older night's) sleep / HRV on the first load of the
+    # new day, disagreeing with the other cards (issue 168).
+    for key in _PER_DAY_SECTIONS:
+        cache_keys[key] = f"{key}:{today}"
 
     # The Activity tab's own week when browsing away from the current week
     # (issue 85). Folded into the same fetch batch below — not bolted on
@@ -568,6 +587,7 @@ def build_dashboard_data(week_offset: int = 0, day: date | None = None) -> dict:
     data["activity_week_offset"] = week_offset
     data.update(_activity_bundle(week_offset, data.get("activity_week"), now.date()))
 
+    _drop_mismatched_sleep(data)
     return data
 
 
