@@ -947,16 +947,28 @@ function resolveTokens(text) {
 /* Week brief: the week's theme and its key sessions (ids resolved to the
    workout so a rename follows). Falls back to the plain focus note when the
    coach has set neither. */
-function weekBriefHtml(wk, focus) {
+/* A week whose workouts cover well under half its targetHours is a
+   "key workouts only" week (full workouts are added a week ahead): the outline
+   is shown instead of passing the few planned hours off as the whole week.
+   Returns the target in hours, or 0 for a normal / skeleton / untargeted week. */
+const KEY_ONLY_RATIO = 0.5;
+const KEY_ONLY_LABEL = 'Key workouts only \u2014 details filled in a week before';
+function keyOnlyTarget(wk, plannedMin) {
+  const target = Number(wk && wk.targetHours);
+  if (!(target > 0) || !(plannedMin > 0)) return 0;
+  return plannedMin / 60 < target * KEY_ONLY_RATIO ? target : 0;
+}
+function weekBriefHtml(wk, focus, keyTarget) {
   const theme = wk.theme || '';
   const keys = (wk.keySessions || []).map(k => {
     const hit = workoutById(k);
     return hit ? { id: hit.wo.id, text: hit.wo.name || k, sport: hit.wo.sport } : { text: String(k) };
   });
-  if (!theme && !keys.length) return '';
+  if (!theme && !keys.length && !keyTarget) return '';
   const phase = phaseForWeek(wk.weekNumber);
   return '<div class="card week-brief"><div class="week-brief-head"><span class="t-kick">Week brief</span>'
     + (wk.isRecoveryWeek ? '<span class="tag tag-accent-2">Recovery week</span>' : (phase && phase.name ? '<span class="tag">' + esc(phase.name) + ' · wk ' + esc(wk.weekNumber) + '</span>' : '')) + '</div>'
+    + (keyTarget ? '<div class="wb-row week-key-only"><div class="wb-k">Target</div><div class="wb-v"><b>' + esc(fmtDuration(keyTarget * 60)) + '</b> <span class="tag">' + esc(KEY_ONLY_LABEL) + '</span></div></div>' : '')
     + (theme ? '<div class="wb-row"><div class="wb-k">Theme</div><div class="wb-v">' + esc(theme) + '</div></div>' : '')
     + (keys.length ? '<div class="wb-row"><div class="wb-k">Key sessions</div><div class="wb-v"><ul class="wb-keys">'
         + keys.map(k => '<li' + (k.id ? ' data-open="' + esc(k.id) + '" class="wb-link"' : '') + '>'
@@ -966,14 +978,15 @@ function weekBriefHtml(wk, focus) {
 }
 /* Volume by sport: a stacked share bar and a table of sessions, time, distance.
    A week with no workouts yet (a skeleton) shows its sportTargets instead. */
-function weekVolumeHtml(workouts, wk) {
+function weekVolumeHtml(workouts, wk, keyTarget) {
   const by = {};
-  workouts.forEach(w => {
+  const useTargets = !!keyTarget && !!(wk && wk.sportTargets);
+  (useTargets ? [] : workouts).forEach(w => {
     const r = by[w.sport] = by[w.sport] || { sport: w.sport, n: 0, min: 0, km: 0 };
     r.n += 1; r.min += Number(w.durationMinutes) || 0;
     r.km += w.distanceKm != null ? Number(w.distanceKm) : (Number(w.distanceMeters) || 0) / 1000;
   });
-  const isTarget = !workouts.length && wk && wk.sportTargets;
+  const isTarget = useTargets || (!workouts.length && wk && wk.sportTargets);
   if (isTarget) Object.entries(wk.sportTargets).forEach(([sport, t]) => {
     by[sport] = { sport, n: Number(t.sessions) || 0, min: (Number(t.hours) || 0) * 60, km: Number(t.km) || 0 };
   });
@@ -1008,6 +1021,7 @@ function planTab() {
   /* The week's planned training, from its workouts (so it follows every edit). */
   const weekWorkouts = wk ? (wk.days || []).flatMap(day => (day.workouts || []).filter(x => x.sport !== 'rest')) : [];
   const plannedMin = weekWorkouts.reduce((sum, x) => sum + (Number(x.durationMinutes) || 0), 0);
+  const keyTarget = wk ? keyOnlyTarget(wk, plannedMin) : 0;
 
   const monthHeadHtml = () => {
     const st = monthStats(state.monthKey);
@@ -1021,8 +1035,10 @@ function planTab() {
     + '<div class="plan-head-main">'
       + '<div class="plan-head-kicker">' + esc(PLAN.meta.event) + esc(race) + '</div>'
       + (month ? monthHeadHtml() : '<div class="plan-head-week">Week ' + n + ' <span class="plan-head-sub">of ' + esc(last) + (range ? ' · ' + esc(range) : '') + '</span></div>')
-      + (month ? '' : wk ? '<div class="plan-head-planned"><b>' + esc(plannedMin ? fmtDuration(plannedMin) : '0min') + '</b> planned'
-          + ' · ' + weekWorkouts.length + ' session' + (weekWorkouts.length === 1 ? '' : 's') + '</div>' : '')
+      + (month ? '' : wk ? '<div class="plan-head-planned">' + (keyTarget
+            ? '<b>' + esc(fmtDuration(keyTarget * 60)) + '</b> target · ' + esc(KEY_ONLY_LABEL)
+            : '<b>' + esc(plannedMin ? fmtDuration(plannedMin) : '0min') + '</b> planned'
+              + ' · ' + weekWorkouts.length + ' session' + (weekWorkouts.length === 1 ? '' : 's')) + '</div>' : '')
     + '</div>'
     + '<div class="plan-head-progress">'
       + '<div class="plan-head-row">'
@@ -1052,8 +1068,8 @@ function planTab() {
   if (month) return h + monthNeighborNote(state.monthKey) + monthGridHtml();
 
   const focus = wk ? wk.focus : phase.focus;
-  const brief = wk ? weekBriefHtml(wk, focus) : '';
-  const volume = wk ? weekVolumeHtml(weekWorkouts, wk) : '';
+  const brief = wk ? weekBriefHtml(wk, focus, keyTarget) : '';
+  const volume = wk ? weekVolumeHtml(weekWorkouts, wk, keyTarget) : '';
   let focusHtml = '';
   if (!brief && (focus || (wk && wk.isRecoveryWeek))) {
     focusHtml = '<div class="plan-focus" data-act="toggle-focus" title="Show the whole note">' + (wk && wk.isRecoveryWeek ? '<span class="tag tag-accent-2" style="margin-right:8px;">Recovery week</span>' : '')

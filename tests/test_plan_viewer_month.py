@@ -93,6 +93,54 @@ def test_viewer_preloads_the_season_page_and_pdf_links_show_progress():
     assert "document.prerendering" in html                     # a preloaded page leaves the stored view alone
 
 
+def _run_viewer(call_js):
+    """Run the week-brief / volume functions from the template under node."""
+    import json, re, shutil, subprocess
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = _html()
+    grab = lambda pat: re.search(pat, src, re.S).group(0)
+    js = "\n".join([
+        grab(r"const KEY_ONLY_RATIO = .*?;"), grab(r"const KEY_ONLY_LABEL = .*?;"),
+        grab(r"function keyOnlyTarget\(.*?\n}\n"),
+        grab(r"function weekBriefHtml\(.*?\n}\n"), grab(r"function weekVolumeHtml\(.*?\n}\n"),
+        "const esc=s=>String(s),workoutById=()=>null,phaseForWeek=()=>null,capitalize=s=>s;",
+        "const SPORT_COLORS={rest:'#000'};",
+        "const fmtDuration=m=>(Math.floor(m/60))+'h'+String(Math.round(m%60)).padStart(2,'0');",
+        call_js,
+    ])
+    return json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout)
+
+
+_WEEK4 = ("{weekNumber:4,targetHours:12.8,theme:'Build',keySessions:['Muscular Endurance Ride','Long Ride + Brick Run','12K Long Run'],"
+          "sportTargets:{bike:{hours:7.05,sessions:4},run:{hours:2.3,sessions:4},swim:{hours:2.7,sessions:3}}}")
+
+
+def test_key_workouts_only_week_shows_the_outline():
+    out = _run_viewer(
+        "const wk=%s; const wos=[{sport:'bike',durationMinutes:65}];"
+        "const t=keyOnlyTarget(wk,65);"
+        "console.log(JSON.stringify({t,brief:weekBriefHtml(wk,'',t),vol:weekVolumeHtml(wos,wk,t)}));" % _WEEK4)
+    assert out["t"] == 12.8
+    assert "12h48" in out["brief"] and "Key workouts only" in out["brief"]
+    for k in ("Muscular Endurance Ride", "Long Ride + Brick Run", "12K Long Run"):
+        assert k in out["brief"]
+    assert "Target" in out["vol"] and "Swim" not in out["vol"] and "swim" in out["vol"].lower()
+    assert "1h05" not in out["vol"]
+
+
+def test_fully_planned_and_skeleton_weeks_are_unchanged():
+    out = _run_viewer(
+        "const wk=%s; const full=keyOnlyTarget(wk,12*60), skel=keyOnlyTarget(wk,0), none=keyOnlyTarget({weekNumber:1},60);"
+        "const t=keyOnlyTarget(wk,12*60);"
+        "console.log(JSON.stringify({full,skel,none,brief:weekBriefHtml(wk,'',t),"
+        "vol:weekVolumeHtml([{sport:'run',durationMinutes:120}],wk,t)}));" % _WEEK4)
+    assert out["full"] == 0 and out["skel"] == 0 and out["none"] == 0
+    assert "Key workouts only" not in out["brief"] and "Target" not in out["brief"]
+    assert "Target" not in out["vol"] and "run</td>" in out["vol"]
+
 def _run_month_header(plan_weeks, completed, skipped, month_key):
     """Run the viewer's real month helpers under node against a fake plan and
     return {stats, head, grid_hours}, or skip without node."""
