@@ -147,6 +147,7 @@ a:hover { color: var(--color-accent); }
 .plan-head-sub { color:var(--color-neutral-600); font-weight:400; white-space:nowrap; }
 .plan-head-week { font-size:24px; font-weight:500; letter-spacing:-0.015em; line-height:1.25; }
 .plan-head-planned { font-size:13px; color:var(--color-neutral-400); margin-top:2px; }
+.plan-head-scope { color:var(--color-neutral-400); }
 .plan-head-planned b { color:var(--color-text); font-weight:500; }
 .plan-head-progress { width:220px; display:flex; flex-direction:column; gap:6px; }
 .plan-head-row { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--color-neutral-400); }
@@ -669,10 +670,10 @@ function monthGridHtml() {
   allWorkouts().forEach(x => { (byDate[x.date] = byDate[x.date] || []).push(x.wo); });
   const dows = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   let h = '<div class="month"><div class="month-row month-dow"><span>Week</span>' + dows.map(x => '<span>' + x + '</span>').join('') + '</div>';
-  monthGrid(key).forEach(row => {
-    const wkNums = [...new Set(row.map(dt => idx[dt] && idx[dt].weekNumber).filter(Boolean))];
-    const wkNum = wkNums.includes(state.planWeekNumber) ? state.planWeekNumber : wkNums[0];
-    const wk = wkNum ? weekByNumber(wkNum) : null;
+  const rowWeeks = monthRowWeeks(key);
+  monthGrid(key).forEach((row, ri) => {
+    const wk = rowWeeks[ri];
+    const wkNum = wk ? wk.weekNumber : null;
     h += '<div class="month-row">';
     if (wk) {
       const mins = (wk.days || []).flatMap(day => (day.workouts || []).filter(x => x.sport !== 'rest')).reduce((sum, x) => sum + (Number(x.durationMinutes) || 0), 0);
@@ -746,10 +747,23 @@ function neighborCardHtml(nk) {
     + '<span style="display:block; font-size:12px; color:var(--color-neutral-400);">' + esc(when) + '</span></span>'
     + icon(nk === 'next' ? 'right' : 'left') + '</a>';
 }
+/* The plan week each row of the month grid shows (its Week column), in order.
+   The grid and the header totals both read this, so they cannot disagree. */
+function monthRowWeeks(key) {
+  const idx = dayIndex();
+  return monthGrid(key).map(row => {
+    const wkNums = [...new Set(row.map(dt => idx[dt] && idx[dt].weekNumber).filter(Boolean))];
+    const wkNum = wkNums.includes(state.planWeekNumber) ? state.planWeekNumber : wkNums[0];
+    return wkNum ? weekByNumber(wkNum) : null;
+  });
+}
+/* Header totals: the sum of the weeks shown in the grid (whole weeks, as the
+   Week column counts them), not only the days dated inside the calendar month. */
 function monthStats(key) {
-  const ws = allWorkouts().filter(x => x.date.slice(0, 7) === key && x.wo.sport !== 'rest');
-  return { min: ws.reduce((sum, x) => sum + (Number(x.wo.durationMinutes) || 0), 0), n: ws.length, done: ws.filter(x => state.completed[x.wo.id]).length,
-    skipped: ws.filter(x => isSkipped(x.wo.id)).length };
+  const weeks = [...new Set(monthRowWeeks(key).filter(Boolean))];
+  const ws = weeks.flatMap(wk => (wk.days || []).flatMap(day => (day.workouts || []).filter(x => x.sport !== 'rest')));
+  return { min: ws.reduce((sum, x) => sum + (Number(x.durationMinutes) || 0), 0), n: ws.length, done: ws.filter(x => state.completed[x.id]).length,
+    skipped: ws.filter(x => isSkipped(x.id)).length, weeks: weeks.map(wk => wk.weekNumber) };
 }
 
 function isSkipped(id) { return !state.completed[id] && !!state.skipped[id]; }
@@ -997,10 +1011,10 @@ function planTab() {
 
   const monthHeadHtml = () => {
     const st = monthStats(state.monthKey);
-    const nums = [...new Set(monthGrid(state.monthKey).flat().map(dt => (dayIndex()[dt] || {}).weekNumber).filter(Boolean))];
+    const nums = st.weeks;
     return '<div class="plan-head-week">' + esc(monthTitle(state.monthKey))
       + (nums.length ? ' <span class="plan-head-sub">· Weeks ' + nums[0] + (nums.length > 1 ? '–' + nums[nums.length - 1] : '') + '</span>' : '') + '</div>'
-      + '<div class="plan-head-planned"><b>' + esc(st.min ? fmtDuration(st.min) : '0min') + '</b> planned · ' + st.n + ' session' + (st.n === 1 ? '' : 's') + ' · ' + st.done + ' done'
+      + '<div class="plan-head-planned"><span class="plan-head-scope">This month:</span> <b>' + esc(st.min ? fmtDuration(st.min) : '0min') + '</b> planned · ' + st.n + ' session' + (st.n === 1 ? '' : 's') + ' · ' + st.done + ' done'
       + (st.skipped ? ' · <span style="color:var(--color-skip);">' + st.skipped + ' skipped</span>' : '') + '</div>';
   };
   let h = readOnlyBanner() + carryoverBanner() + '<div class="plan-head">'
@@ -1016,7 +1030,7 @@ function planTab() {
           + '<select id="phase-select" aria-label="Jump to phase">'
           + (PLAN.phases || []).map(p => '<option value="' + esc(p.name) + '"' + (p.name === phase.name ? ' selected' : '') + '>' + esc(p.name) + ' (wk ' + p.startWeek + '–' + p.endWeek + ')</option>').join('')
           + '</select></label>'
-        + '<span title="' + pctDone + '% of workouts complete' + (skipCount ? ' · ' + skipCount + ' skipped' : '') + '">' + doneCount + '/' + nonRest.length + '</span></div>'
+        + '<span title="' + (month ? 'Plan to date: ' : '') + pctDone + '% of workouts complete' + (skipCount ? ' · ' + skipCount + ' skipped' : '') + '">' + (month ? 'Plan to date: ' : '') + doneCount + '/' + nonRest.length + '</span></div>'
       + '<div class="plan-bar"><div style="width:' + Math.max(pctDone, doneCount ? 2 : 0) + '%;"></div></div>'
     + '</div>'
     + '<div class="plan-head-nav">'
