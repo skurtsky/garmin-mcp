@@ -183,6 +183,26 @@ def get_training_status(date: str) -> dict:
         'acwr_status':  acwr.get('acwrStatus'),
         'load_balance': lb_data.get('trainingBalanceFeedbackPhrase'),
         'vo2max':       vo2_clean,
+        # Detail for the Training Status page (/training-status) — read from
+        # the same payload, so no extra Garmin call.
+        'acute_load':          acwr.get('dailyTrainingLoadAcute'),
+        'chronic_load':        acwr.get('dailyTrainingLoadChronic'),
+        'chronic_load_min':    acwr.get('minTrainingLoadChronic'),
+        'chronic_load_max':    acwr.get('maxTrainingLoadChronic'),
+        'load_focus': {
+            'anaerobic':     _load_focus_bar(lb_data, 'Anaerobic'),
+            'aerobic_high':  _load_focus_bar(lb_data, 'AerobicHigh'),
+            'aerobic_low':   _load_focus_bar(lb_data, 'AerobicLow'),
+        },
+    }
+
+
+def _load_focus_bar(lb: dict, name: str) -> dict:
+    """One load-focus category: the 4-week load and Garmin's target range."""
+    return {
+        'load': lb.get(f'monthlyLoad{name}'),
+        'min':  lb.get(f'monthlyLoad{name}TargetMin'),
+        'max':  lb.get(f'monthlyLoad{name}TargetMax'),
     }
 
 

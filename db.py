@@ -490,6 +490,22 @@ def get_recovery_days(start_date: str, end_date: str) -> list[dict]:
             return cur.fetchall()
 
 
+def get_training_status_days(start_date: str, end_date: str) -> list[dict]:
+    """The stored readiness / training-readiness / training-status payloads
+    for each synced day in range, oldest first — the Training Status page's
+    data (acute-load history, HRV history, the day's status)."""
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """SELECT metric_date, readiness_data, training_data, training_status_data
+                   FROM daily_metrics
+                   WHERE metric_date BETWEEN %s AND %s
+                   ORDER BY metric_date""",
+                (start_date, end_date),
+            )
+            return cur.fetchall()
+
+
 def get_readiness_scores(start_date: str, end_date: str) -> dict[str, int]:
     """Training readiness score per synced day in range ({iso date: score}),
     for the Recovery page's calendar dots."""

@@ -2042,8 +2042,8 @@ def _no_plan_card(token: str | None) -> str:
 
 
 def _focus_card(title: str, body: str, gap: int = 14, href: str | None = None) -> str:
-    # A card with an href opens its detail page (Recovery: tools/recovery.py);
-    # on the others the caret is a placeholder for a longer view to come.
+    # A card with an href opens its detail page (tools/recovery.py,
+    # tools/training_status_page.py).
     tag, link = ("a", f' href="{_e(href)}"') if href else ("div", "")
     return f"""
       <{tag} class="focus-card{" t-link" if href else ""}"{link} data-title="{_e(title)}" style="gap:{gap}px">
@@ -2054,7 +2054,7 @@ def _focus_card(title: str, body: str, gap: int = 14, href: str | None = None) -
       </{tag}>"""
 
 
-def _focus_training_status(data: dict, days: int = 7) -> str:
+def _focus_training_status(data: dict, days: int = 7, token: str | None = None) -> str:
     """The Training status card: a week of daily status on a phone, the four
     weeks the history holds on the desktop Today."""
     ts = data.get("training_status") or {}
@@ -2109,7 +2109,10 @@ def _focus_training_status(data: dict, days: int = 7) -> str:
             <div class="t-sub" style="color:var(--color-neutral-500)">{f"Load focus · {load_focus}" if load_focus else "&nbsp;"}</div>
           </div>
         </div>{strip}{ratio}"""
-    return _focus_card("Training status", body)
+    href = _pwa_asset_url("/training-status", token)
+    if data.get("today") and data.get("date") != data.get("today"):   # opens the page on the day being viewed
+        href += ("&" if "?" in href else "?") + urlencode({"date": data.get("date")})
+    return _focus_card("Training status", body, href=href)
 
 
 def _focus_recovery(data: dict, token: str | None = None) -> str:
@@ -2184,7 +2187,7 @@ def _focus_recovery(data: dict, token: str | None = None) -> str:
 
 
 def _in_focus(data: dict, start: int, token: str | None = None) -> str:
-    cards = [_focus_training_status(data), _focus_recovery(data, token)]
+    cards = [_focus_training_status(data, token=token), _focus_recovery(data, token)]
     titles = ["Training status", "Recovery"]
     dots = "".join(f'<button type="button" class="focus-dot{" on" if i == start else ""}" data-focus-dot="{i}" '
                    f'aria-label="{t}"></button>' for i, t in enumerate(titles))
@@ -2700,7 +2703,7 @@ def _desk_areas(rows: list[list[str]]) -> str:
 
 def _desk_today(data: dict, token: str | None, goal: dict | None) -> str:
     plan = data.get("plan")
-    cells = {"ready": _desk_readiness(data), "ts": _focus_training_status(data, days=28),
+    cells = {"ready": _desk_readiness(data), "ts": _focus_training_status(data, days=28, token=token),
              "rec": _focus_recovery(data, token)}
     if goal:
         cells["goal"] = _goal_card(goal)

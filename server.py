@@ -1666,6 +1666,7 @@ def build_asgi_app():
     from tools import gear_tracker
     from tools import activity_detail
     from tools import recovery
+    from tools import training_status_page
     from tools import challenges_page
     import db
 
@@ -1780,6 +1781,16 @@ def build_asgi_app():
         if scope["type"] == "http" and scope.get("path") == recovery.PATH:
             query = parse_qs(scope.get("query_string", b"").decode())
             markup = await run_in_threadpool(recovery.render_recovery_page,
+                                             query.get("date", [None])[0], query.get("token", [None])[0])
+            response = HTMLResponse(markup, headers={"Cache-Control": "no-cache"})
+            await response(scope, receive, send)
+            return
+
+        # Training Status detail page — opened from the Today tab's In Focus
+        # Training status card; ?date= picks the day (default today).
+        if scope["type"] == "http" and scope.get("path") == training_status_page.PATH:
+            query = parse_qs(scope.get("query_string", b"").decode())
+            markup = await run_in_threadpool(training_status_page.render_training_status_page,
                                              query.get("date", [None])[0], query.get("token", [None])[0])
             response = HTMLResponse(markup, headers={"Cache-Control": "no-cache"})
             await response(scope, receive, send)
