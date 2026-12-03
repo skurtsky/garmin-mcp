@@ -37,7 +37,7 @@ from urllib.parse import urlencode
 from tools.local_time import local_now, to_local, utc_offset_hours
 from tools.navbar import ICON_LINKS, THEME_BOOT, render_nav_html
 from tools import workout_steps
-from tools.workout_detail import WD_CSS, WD_JS
+from tools.workout_detail import SHEET_DRAG_JS, WD_CSS, WD_JS
 
 # Coming back to the app once the page is this old (seconds) refreshes it
 # (see _APP_JS). 0 disables refreshing.
@@ -4208,19 +4208,13 @@ _ACTIVITY_MODAL_JS = """
     if (e.key === 'Escape' && modal.classList.contains('open')) window.closeActivityModal();
   });
 
-  var dragStartY = null;
-  function dragStart(e) { dragStartY = (e.touches ? e.touches[0] : e).clientY; }
-  function dragEnd(e) {
-    if (dragStartY == null) return;
-    var endY = (e.changedTouches ? e.changedTouches[0] : e).clientY;
-    if (endY - dragStartY > 80) window.closeActivityModal();
-    dragStartY = null;
-  }
-  var handle = modal.querySelector('.activity-modal-handle');
-  if (handle) {
-    handle.addEventListener('touchstart', dragStart, { passive: true });
-    handle.addEventListener('touchend', dragEnd);
-  }
+  // Swipe the sheet down by the whole (padded) drag area to close it. The
+  // handle is hidden when the modal is the desktop side panel, so this never
+  // fires there.
+  if (window.sheetDrag) window.sheetDrag.bind(modal, '.activity-modal-draghandle', {
+    sheet: function () { return modal.querySelector('.activity-modal-sheet'); },
+    onDismiss: window.closeActivityModal
+  });
 })();
 """
 
@@ -4972,6 +4966,7 @@ def render_dashboard_body(data: dict, token: str | None = None,
         f"<script>{_CHART_JS}</script>"
         f"<script>{_TZ_JS}</script>"
         f"<script>{_GEAR_MODAL_JS}</script>"
+        f"<script>{SHEET_DRAG_JS}</script>"
         f"<script>{_ACTIVITY_MODAL_JS}</script>"
         f"<script>{WD_JS}</script>"
         f"<script>{_APP_JS}</script>"

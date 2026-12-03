@@ -3,6 +3,8 @@
 for a planned, a completed, a skipped and a strength workout, its endpoint,
 and that both the plan viewer and the dashboard load it. FakePlanDB stands in
 for PostgreSQL."""
+from pathlib import Path
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -353,3 +355,70 @@ def test_plan_viewer_edit_form_has_the_rouvy_editor(plan):
     assert "function rouvyEditor(d)" in viewer and "(d.sport === 'bike' ? rouvyEditor(d) : '')" in viewer
     assert "rouvy: rvFields(d)" in viewer and "const RV_MAX_ROUTES = 2;" in viewer
     assert 'data-act="rv-open"' in viewer and 'data-act="rv-save"' in viewer and "data-rv-field" in viewer
+
+
+# ── swipe-down-to-dismiss (issue 194) ──
+
+def _run_sheet_drag(script):
+    """Run SHEET_DRAG_JS under node against a tiny fake DOM; returns the printed JSON."""
+    import json, shutil, subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    prelude = (
+        "const window = {}; const listeners = {};\n"
+        "const root = { addEventListener: (t, f) => { listeners[t] = f; } };\n"
+        "const handle = { closest: s => (s === '.h' ? handle : null), setPointerCapture(){}, releasePointerCapture(){} };\n"
+        "const sheet = { style: {} }; let dismissed = 0;\n"
+    )
+    code = prelude + workout_detail.SHEET_DRAG_JS + (
+        "\nwindow.sheetDrag.bind(root, '.h', { sheet: () => sheet, onDismiss: () => { dismissed++; } });\n"
+        "function drag(dy, ms) {\n"
+        "  listeners.pointerdown({ target: handle, pointerId: 1, pointerType: 'touch', clientY: 100, timeStamp: 0 });\n"
+        "  listeners.pointermove({ pointerId: 1, clientY: 100 + dy, timeStamp: ms });\n"
+        "  const during = sheet.style.transform;\n"
+        "  listeners.pointerup({ pointerId: 1, clientY: 100 + dy, timeStamp: ms });\n"
+        "  return during;\n"
+        "}\n" + script
+    )
+    out = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_sheet_drag_follows_finger_and_dismisses_past_threshold():
+    r = _run_sheet_drag(
+        "const a = drag(120, 1000); const b = drag(40, 1000);\n"
+        "const c = drag(40, 40);            // short but a fast flick\n"
+        "const up = drag(-60, 1000);        // upward never lifts the sheet above 0\n"
+        "console.log(JSON.stringify({ a, b, c, up, dismissed, transform: sheet.style.transform }));"
+    )
+    assert r["a"] == "translateY(120px)"
+    assert r["up"] == "translateY(0px)"
+    assert r["dismissed"] == 2          # the 120px drag and the 40px flick, not the slow 40px or the upward one
+    assert r["transform"] == ""         # always handed back to CSS
+
+
+def test_sheet_drag_short_slow_drag_snaps_back():
+    r = _run_sheet_drag(
+        "drag(60, 1000);\n"
+        "console.log(JSON.stringify({ dismissed, transition: sheet.style.transition, transform: sheet.style.transform,"
+        " fn: [window.sheetDrag.shouldDismiss(91, 0), window.sheetDrag.shouldDismiss(89, 0), window.sheetDrag.shouldDismiss(30, 1)] }));"
+    )
+    assert r["dismissed"] == 0 and r["transform"] == "" and "transform" in r["transition"]
+    assert r["fn"] == [True, False, True]
+
+
+def test_swipe_handlers_are_bound_to_the_right_targets(plan):
+    modal = dashboard._ACTIVITY_MODAL_JS
+    assert "window.sheetDrag.bind(modal, '.activity-modal-draghandle'" in modal
+    assert "onDismiss: window.closeActivityModal" in modal
+    assert "querySelector('.activity-modal-handle')" not in modal and "touchstart" not in modal
+    # The detail panel binds the grabber to its existing close; the editor to its cancel.
+    assert "window.sheetDrag.bind(overlay, '.wd-grab'" in workout_detail.WD_JS and "onDismiss: close }" in workout_detail.WD_JS
+    viewer = (Path(training_plan.__file__).parent / "assets" / "plan-viewer.html").read_text()
+    assert "'.we-overlay .wd-grab'" in viewer and "onDismiss: cancelEdit" in viewer
+    assert "if (a === 'cancel-edit') return cancelEdit();" in viewer
+    # The helper is on both pages, ahead of the code that binds to it.
+    page = dashboard.render_dashboard_html({"date": "2026-09-17", "plan": None})
+    assert page.index("window.sheetDrag = {") < page.index("window.sheetDrag.bind(modal")
+    assert "window.sheetDrag = {" in TestClient(training_plan.create_app()).get("/training-plan").text

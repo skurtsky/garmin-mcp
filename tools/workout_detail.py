@@ -1172,7 +1172,7 @@ html[data-theme=light] .wd-skipind, html[data-theme=light] .wd-skipchip { color:
 @media (max-width: 899px) {
   .wd-panel { left:0; right:0; bottom:0; top:max(24px, env(safe-area-inset-top, 0px)); border-radius:20px 20px 0 0; }
   .wd { overflow:auto; overscroll-behavior:contain; }
-  .wd-grab { display:grid; place-items:center; padding:8px 0 0; }
+  .wd-grab { display:grid; place-items:center; padding:12px 0 8px; touch-action:none; cursor:grab; }
   .wd-grab span { width:40px; height:5px; border-radius:3px; background:var(--color-neutral-700); }
   .wd-head { background:none; border:0; padding:6px 16px 0; gap:10px; }
   .wd-head .wd-bar-c, .wd-headacts { display:none; }
@@ -1217,7 +1217,59 @@ html[data-theme=light] .wd-skipind, html[data-theme=light] .wd-skipchip { color:
 WD_CSS += workout_steps.READOUT_CSS
 
 
-WD_JS = r"""
+# Swipe-down-to-dismiss for bottom sheets, shared by the workout panels and the
+# dashboard's activity modal. Pointer Events on a handle area; the sheet
+# follows the finger (downward only), then dismisses through the caller's
+# own close path or snaps back.
+SHEET_DRAG_JS = r"""
+(function () {
+  if (window.sheetDrag) return;
+  var DISMISS_PX = 90, DISMISS_V = 0.5;     // px, and px/ms of downward flick
+  function shouldDismiss(dy, v) { return dy > DISMISS_PX || (dy > 10 && v > DISMISS_V); }
+  // Delegated on `root`, so handles that get re-rendered keep working.
+  // o.sheet(handle) -> the element to move; o.onDismiss() -> the existing close.
+  function bind(root, handleSel, o) {
+    var id = null, y0 = 0, lastY = 0, lastT = 0, dy = 0, v = 0, sheet = null, handle = null;
+    function reset(animate) {
+      if (!sheet) return;
+      var s = sheet;
+      s.style.transition = animate ? 'transform .2s ease' : '';
+      s.style.transform = '';
+      if (animate) setTimeout(function () { if (id === null) s.style.transition = ''; }, 250);
+    }
+    root.addEventListener('pointerdown', function (e) {
+      var h = e.target.closest && e.target.closest(handleSel);
+      if (!h || id !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      sheet = o.sheet(h);
+      if (!sheet) return;
+      handle = h; id = e.pointerId; y0 = lastY = e.clientY; lastT = e.timeStamp; dy = 0; v = 0;
+      sheet.style.transition = 'none';
+      try { h.setPointerCapture(id); } catch (err) { /* synthetic pointer */ }
+    });
+    root.addEventListener('pointermove', function (e) {
+      if (e.pointerId !== id) return;
+      dy = Math.max(0, e.clientY - y0);
+      var dt = e.timeStamp - lastT;
+      if (dt > 0) v = (e.clientY - lastY) / dt;
+      lastY = e.clientY; lastT = e.timeStamp;
+      sheet.style.transform = 'translateY(' + dy + 'px)';
+    });
+    function end(e, cancelled) {
+      if (e.pointerId !== id) return;
+      try { handle.releasePointerCapture(id); } catch (err) { /* already released */ }
+      var go = !cancelled && shouldDismiss(dy, v);
+      id = null;
+      if (go) { reset(false); o.onDismiss(); } else reset(true);
+      sheet = handle = null;
+    }
+    root.addEventListener('pointerup', function (e) { end(e, false); });
+    root.addEventListener('pointercancel', function (e) { end(e, true); });
+  }
+  window.sheetDrag = { bind: bind, shouldDismiss: shouldDismiss, DISMISS_PX: DISMISS_PX, DISMISS_V: DISMISS_V };
+})();
+"""
+
+WD_JS = SHEET_DRAG_JS + r"""
 (function () {
   if (window.WD) return;
   var overlay, panel, opts = {}, current = null, changed = false, lastFocus = null, loadSeq = 0;
@@ -1255,6 +1307,7 @@ WD_JS = r"""
     overlay.addEventListener('click', onClick);
     overlay.addEventListener('submit', onSubmit);
     overlay.addEventListener('keydown', onKey);
+    window.sheetDrag.bind(overlay, '.wd-grab', { sheet: function (h) { return h.closest('.wd-panel'); }, onDismiss: close });
   }
 
   function load(id, keepScroll) {
