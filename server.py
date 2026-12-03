@@ -1666,6 +1666,7 @@ def build_asgi_app():
     from tools import gear_tracker
     from tools import activity_detail
     from tools import recovery
+    from tools import challenges_page
     import db
 
     db.ensure_schema()
@@ -1781,6 +1782,33 @@ def build_asgi_app():
             markup = await run_in_threadpool(recovery.render_recovery_page,
                                              query.get("date", [None])[0], query.get("token", [None])[0])
             response = HTMLResponse(markup, headers={"Cache-Control": "no-cache"})
+            await response(scope, receive, send)
+            return
+
+        # Challenges See All page, and its pin / unpin form POST.
+        if scope["type"] == "http" and scope.get("path") == challenges_page.PATH:
+            query = parse_qs(scope.get("query_string", b"").decode())
+            markup = await run_in_threadpool(challenges_page.render_challenges_page, query.get("token", [None])[0])
+            response = HTMLResponse(markup, headers={"Cache-Control": "no-cache"})
+            await response(scope, receive, send)
+            return
+
+        if scope["type"] == "http" and scope.get("path") == challenges_page.PIN_PATH:
+            query = parse_qs(scope.get("query_string", b"").decode())
+            token = query.get("token", [None])[0]
+            if scope.get("method") != "POST":
+                response = StarletteResponse("Method not allowed", status_code=405)
+            else:
+                body = b""
+                while True:
+                    message = await receive()
+                    body += message.get("body", b"")
+                    if not message.get("more_body"):
+                        break
+                ok = await run_in_threadpool(challenges_page.handle_pin, body.decode("utf-8", "replace"))
+                response = (StarletteResponse(status_code=303,
+                                              headers={"Location": challenges_page.pin_redirect_url(token)})
+                            if ok else StarletteResponse("Bad request", status_code=400))
             await response(scope, receive, send)
             return
 
