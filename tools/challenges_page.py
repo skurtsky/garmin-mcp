@@ -13,6 +13,8 @@ of them, pinned first, each with a pin / unpin button (a plain form POST to
 /challenges/pin, so it works without JavaScript).
 """
 import logging
+import math
+import re
 from datetime import date
 from urllib.parse import urlencode
 
@@ -124,21 +126,98 @@ def _end_line(end: date | None, today: date) -> str:
     return f"{left} days left"
 
 
-def _unit(c: dict) -> str:
-    """The payload carries no unit field; steps is the one we can tell."""
-    return "steps" if "step" in f"{c.get('name') or ''} {c.get('key') or ''}".lower() else ""
+# ── classification: icon, category and progress unit from the key ────────────
+# The payload has no unit or category field, but the challenge `key` carries
+# the semantics (verified against the live payload, Dec 3 2026). One mapping
+# drives the fallback icon, the /challenges filter category and how the
+# progress numbers are formatted (Garmin Connect's own formats).
+
+_TIME_KEY = re.compile(r"hours?|\dhr(_|\d|$)")
 
 
-def _num(v) -> str:
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return str(v)
-    return f"{int(f):,}" if f == int(f) else f"{f:,.1f}"
+def _classify(c: dict) -> dict:
+    """{'icon': name, 'cats': [filter categories], 'unit': progress unit kind,
+    'tag': 'Climb' | 'Hike' | None} for one challenge."""
+    key = str(c.get("key") or c.get("name") or "").lower()
+    if key.startswith("virtual_climb"):
+        return {"icon": "mountain", "cats": ["Expeditions"], "unit": "elevation_m", "tag": "Climb"}
+    if key.startswith("virtual_hike"):
+        return {"icon": "mountain", "cats": ["Expeditions", "Hiking"], "unit": "distance_km", "tag": "Hike"}
+    if key.startswith("virtual_"):
+        return {"icon": "mountain", "cats": ["Expeditions"], "unit": "distance_km", "tag": None}
+    timed = bool(_TIME_KEY.search(key))
+    if "swim" in key:
+        return {"icon": "waves", "cats": ["Swimming"], "unit": "swim_m", "tag": None}
+    if "step" in key:
+        return {"icon": "footprints", "cats": ["Steps"], "unit": "steps", "tag": None}
+    if "yoga" in key:
+        return {"icon": "person", "cats": ["Yoga"], "unit": "time" if timed else "count", "tag": None}
+    if "strength" in key:
+        return {"icon": "dumbbell", "cats": ["Strength"], "unit": "time" if timed else "count", "tag": None}
+    if "cycle" in key or "cycling" in key or "trainingpeaks" in key:
+        return {"icon": "bike", "cats": ["Cycling"], "unit": "time" if timed else "distance_km", "tag": None}
+    if "run" in key:
+        return {"icon": "shoe", "cats": ["Running"], "unit": "distance_km", "tag": None}
+    if "walk" in key:
+        return {"icon": "footprints", "cats": ["Walking"], "unit": "time" if timed else "distance_km", "tag": None}
+    return {"icon": "star", "cats": ["Social/Other"],
+            "unit": "count_likes" if "like" in key else "count", "tag": None}
+
+
+def challenge_icon(c: dict) -> str:
+    return _classify(c)["icon"]
+
+
+def challenge_categories(c: dict) -> list[str]:
+    return _classify(c)["cats"]
+
+
+_CHIP_ORDER = ["Expeditions", "Steps", "Running", "Cycling", "Strength",
+               "Swimming", "Walking", "Hiking", "Yoga", "Social/Other"]
+
+
+def _trunc1(v: float) -> str:
+    """One decimal, truncated (Garmin shows 227.3 for 227.382), thousands
+    separators; a bare '0' for zero, as Garmin does."""
+    if not v:
+        return "0"
+    return f"{math.floor(abs(v) * 10) / 10 * (1 if v >= 0 else -1):,.1f}"
+
+
+def _fmt_duration(seconds) -> str:
+    """Garmin's compact duration: '23m' under an hour, '1h 34m' at/over one,
+    whole hours as '15h'. Minutes are floored, as Garmin floors them."""
+    mins = int(float(seconds) // 60)
+    if mins < 60:
+        return f"{mins}m"
+    hours, rem = divmod(mins, 60)
+    return f"{hours}h" if rem == 0 else f"{hours}h {rem}m"
+
+
+def _progress_text(c: dict, cur, tgt) -> str:
+    """'x of y unit • N%' in Garmin Connect's formats. Distance values are
+    metres, time values are seconds; the percent is always appended (floored,
+    like Garmin's) when there is a progress bar."""
+    unit = _classify(c)["unit"]
+    if unit == "steps":
+        body = f"{float(cur):,.0f} of {float(tgt):,.0f} steps"
+    elif unit == "swim_m":
+        body = f"{float(cur):,.0f} of {float(tgt):,.0f} m"
+    elif unit == "elevation_m":
+        body = f"{_trunc1(float(cur))} of {_trunc1(float(tgt))} m"
+    elif unit == "distance_km":
+        body = f"{_trunc1(float(cur) / 1000)} of {_trunc1(float(tgt) / 1000)} km"
+    elif unit == "time":
+        body = f"{_fmt_duration(cur)} of {_fmt_duration(tgt)}"
+    elif unit == "count_likes":
+        body = f"{float(cur):,.0f} of {float(tgt):,.0f} likes"
+    else:
+        body = f"{float(cur):,.0f} of {float(tgt):,.0f} activities"
+    return f"{body} • {int(float(cur) / float(tgt) * 100)}%"
 
 
 def status_info(c: dict, today: date) -> dict:
-    """{'line': status text, 'started': bool, 'pct': 0-100 | None, 'progress': 'x of y unit' | None}"""
+    """{'line': status text, 'started': bool, 'pct': 0-100 | None, 'progress': 'x of y unit • N%' | None}"""
     start, end = _day(c.get("start_date")), _day(c.get("end_date"))
     if start and start > today:
         return {"line": _start_line(start, today), "started": False, "pct": None, "progress": None}
@@ -148,8 +227,7 @@ def status_info(c: dict, today: date) -> dict:
         pct = cur / tgt * 100
     progress = None
     if cur is not None and tgt:
-        unit = _unit(c)
-        progress = f"{_num(cur)} of {_num(tgt)}" + (f" {unit}" if unit else "")
+        progress = _progress_text(c, cur, tgt)
     return {"line": _end_line(end, today), "started": True,
             "pct": None if pct is None else max(0.0, min(100.0, float(pct))), "progress": progress}
 
@@ -163,6 +241,48 @@ _BADGE_SVG = (
     '<path d="M24 12l3.7 7.6 8.3 1.2-6 5.9 1.4 8.3L24 31l-7.4 3.9 1.4-8.3-6-5.9 8.3-1.2z" '
     'fill="var(--color-accent)"/></svg>'
 )
+
+# Per-type fallback glyphs (used when Garmin's badge art is missing or fails
+# to load), drawn in the same disc as the star so the cards stay uniform.
+_GLYPHS = {
+    "shoe": '<path d="M7 31c4-1 7-3 9-6l3-4c3 3 6 5 10 6l9 2c2 .4 3 1.4 3 3v3H7z M7 39h34" fill="none" stroke-width="2.4"/>',
+    "bike": '<circle cx="14" cy="33" r="6"/><circle cx="35" cy="33" r="6"/>'
+            '<path d="M14 33L22 19h6l7 14M22 19l4 14H14M28 19l3-5h4" fill="none" stroke-width="2.4"/>',
+    "waves": '<path d="M6 21q6-6 12 0t12 0 12 0M6 31q6-6 12 0t12 0 12 0" fill="none" stroke-width="2.4"/>',
+    "footprints": '<ellipse cx="18" cy="17" rx="4.4" ry="6.5" transform="rotate(-12 18 17)"/>'
+                  '<ellipse cx="31" cy="32" rx="4.4" ry="6.5" transform="rotate(-12 31 32)"/>'
+                  '<circle cx="12" cy="9" r="1.8"/><circle cx="18" cy="7" r="1.8"/><circle cx="24" cy="8" r="1.8"/>'
+                  '<circle cx="25" cy="24" r="1.8"/><circle cx="31" cy="22" r="1.8"/><circle cx="37" cy="23" r="1.8"/>',
+    "dumbbell": '<path d="M9 18v12M15 13v22M33 13v22M39 18v12M15 24h18" fill="none" stroke-width="2.6"/>',
+    "person": '<circle cx="24" cy="14" r="4.4"/><path d="M8 37q16-11 32 0M14 30q10 5 20 0" fill="none" stroke-width="2.4"/>',
+    "mountain": '<path d="M5 39L19 15l8 11 4-6 12 19z" fill="none" stroke-width="2.4"/>'
+                '<path d="M15 22l4-3 3 3" fill="none" stroke-width="2"/>',
+}
+
+
+def _icon_svg(name: str) -> str:
+    if name == "star" or name not in _GLYPHS:
+        return _BADGE_SVG
+    return ('<svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">'
+            '<circle cx="24" cy="24" r="22" fill="color-mix(in srgb, var(--color-accent) 18%, transparent)" '
+            'stroke="var(--color-accent)" stroke-width="2"/>'
+            f'<g stroke="var(--color-accent)" fill="var(--color-accent)">{_GLYPHS[name]}</g></svg>')
+
+
+_BADGE_URL = "https://connect.garmin.com/images/badges/xxhdpi/badge_{uuid}_lrg.png"
+
+
+def _badge_art(c: dict) -> str:
+    """The card's badge slot: Garmin's real badge art (the challenge uuid IS
+    the badge image hash) over the per-type icon, which shows when there is
+    no uuid or the image fails to load."""
+    icon = _icon_svg(challenge_icon(c))
+    uuid = str(c.get("uuid") or "").strip()
+    if not uuid:
+        return f'<div class="ch-badge">{icon}</div>'
+    img = (f'<img class="ch-badge-img" src="{_e(_BADGE_URL.format(uuid=uuid))}" alt="" '
+           'width="40" height="47" loading="lazy" onerror="this.remove()">')
+    return f'<div class="ch-badge">{icon}{img}</div>'
 
 _PIN_SVG = ('<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" '
             'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -178,8 +298,11 @@ def _card(c: dict, today: date, pin_form: str = "") -> str:
                f'aria-valuenow="{pct:.0f}"><i style="width:{pct:.1f}%"></i></div>')
         if info["progress"]:
             bar += f'<div class="ch-prog">{_e(info["progress"])}</div>'
-    return (f'<div class="ch-card"><div class="ch-badge">{_BADGE_SVG}</div>'
-            f'<div class="ch-main"><div class="ch-name">{_e(c.get("name") or "Challenge")}</div>'
+    cls = _classify(c)
+    tag = f' <span class="ch-tag">{_e(cls["tag"])}</span>' if cls["tag"] else ""
+    cats = " ".join(cls["cats"])
+    return (f'<div class="ch-card" data-cat="{_e(cats)}">{_badge_art(c)}'
+            f'<div class="ch-main"><div class="ch-name">{_e(c.get("name") or "Challenge")}{tag}</div>'
             f'<div class="ch-status">{_e(info["line"])}</div>{bar}</div>{pin_form}</div>')
 
 
@@ -209,11 +332,36 @@ def _pin_form(c: dict, pinned: bool, token: str | None) -> str:
             f'aria-label="{label}" title="{label}">{_PIN_SVG}</button></form>')
 
 
+def _filter_chips(challenges: list[dict]) -> str:
+    """Category filter chips for the See All page (progressive enhancement:
+    without JS everything stays visible). Only categories actually present
+    get a chip; 'All' is the default."""
+    present = set()
+    for c in challenges:
+        present.update(challenge_categories(c))
+    chips = ['<button type="button" class="ch-chip on" data-filter="All">All</button>']
+    for cat in _CHIP_ORDER:
+        if cat in present:
+            chips.append(f'<button type="button" class="ch-chip" data-filter="{_e(cat)}">{_e(cat)}</button>')
+    if len(chips) == 1:
+        return ""
+    return ('<div class="ch-chips" role="group" aria-label="Filter challenges by category">'
+            + "".join(chips) + "</div>"
+            "<script>document.querySelectorAll('.ch-chip').forEach(function(b){"
+            "b.addEventListener('click',function(){"
+            "document.querySelectorAll('.ch-chip').forEach(function(x){x.classList.toggle('on',x===b)});"
+            "var f=b.getAttribute('data-filter');"
+            "document.querySelectorAll('.ch-card').forEach(function(card){"
+            "card.style.display=(f==='All'||(card.getAttribute('data-cat')||'').split(' ').indexOf(f)>=0)?'':'none';"
+            "});});});</script>")
+
+
 def render_challenges_body(challenges: list[dict], pinned: list[str], token: str | None = None,
                            today: date | None = None) -> str:
     today = today or _local_now().date()
     pins = set(pinned)
     ordered = order_for_page(challenges, pinned, today)
+    chips = _filter_chips(ordered)
     cards = "".join(_card(c, today, _pin_form(c, challenge_key(c) in pins, token)) for c in ordered)
     if not cards:
         cards = '<div class="muted">No active challenges.</div>'
@@ -222,7 +370,7 @@ def render_challenges_body(challenges: list[dict], pinned: list[str], token: str
             + f'<main class="ch-page"><a class="ch-back" href="{back}">&lsaquo; Today</a>'
             '<h1 class="ch-h1">Challenges</h1>'
             '<div class="muted" style="font-size:13px">Pinned challenges show on Today (up to 3).</div>'
-            f'{cards}</main></body></html>')
+            f'{chips}{cards}</main></body></html>')
 
 
 def _head(token: str | None) -> str:
@@ -272,7 +420,14 @@ CHALLENGES_CSS = """
 .ch-all { color:var(--color-accent-400); font-size:14px; text-decoration:none; min-height:44px; display:inline-flex; align-items:center; }
 .ch-card { background:var(--color-surface); border-radius:14px; padding:14px 16px; box-shadow:var(--shadow-sm);
   display:flex; align-items:center; gap:14px; }
-.ch-badge { flex:none; display:grid; place-items:center; }
+.ch-badge { flex:none; display:grid; place-items:center; position:relative; width:44px; height:48px; }
+.ch-badge-img { position:absolute; inset:0; margin:auto; max-width:44px; max-height:48px; }
+.ch-tag { font-size:10px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--color-accent-400);
+  border:1px solid var(--color-accent-700); border-radius:99px; padding:1px 7px; vertical-align:2px; }
+.ch-chips { display:flex; gap:8px; flex-wrap:wrap; }
+.ch-chip { border:1px solid var(--color-neutral-700); background:var(--color-surface); color:var(--color-neutral-300);
+  border-radius:99px; padding:8px 14px; font-size:13px; cursor:pointer; min-height:36px; }
+.ch-chip.on { background:var(--color-accent); border-color:var(--color-accent); color:#fff; }
 .ch-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; }
 .ch-name { font-size:15px; font-weight:600; }
 .ch-status { font-size:12px; color:var(--color-neutral-500); }
