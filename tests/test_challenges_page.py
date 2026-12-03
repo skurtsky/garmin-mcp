@@ -87,7 +87,7 @@ def test_status_lines():
     assert s(_c(1, "n", "2026-12-06", "2026-12-30"))["line"] == "Starts Sunday"
     assert s(_c(1, "n", "2026-12-11", "2026-12-30"))["line"] == "Starts Dec 11"
     started = s(_c(1, "Daily Steps", "2026-12-01", "2026-12-10", 15285, 100000))
-    assert started["progress"] == "15,285 of 100,000 steps" and started["started"]
+    assert started["progress"] == "15,285 of 100,000 steps • 15%" and started["started"]
     assert started["line"] == "7 days left" and started["pct"] == 15.3
     assert s(_c(1, "n", "2026-12-01", "2026-12-04"))["line"] == "1 day left"
     assert s(_c(1, "n", "2026-12-01", "2026-12-03"))["line"] == "Ends today"
@@ -139,3 +139,76 @@ def test_pin_route_persists_and_redirects(monkeypatch, store):
     assert cp.SETTING_KEY not in store
     assert client.post("/challenges/pin", data={}).status_code == 400
     assert client.get("/challenges/pin").status_code == 405
+
+
+def _k(key, cur=None, tgt=None, kind="badge", uuid=None):
+    return {"kind": kind, "id": 9, "uuid": uuid, "name": key, "key": key,
+            "start_date": "2026-12-01", "end_date": "2026-12-31",
+            "current_value": cur, "target_value": tgt, "progress_pct": None}
+
+
+def test_progress_formats_match_garmin():
+    p = lambda c: cp.status_info(c, TODAY)["progress"]
+    assert p(_k("challenge_total_step_100k_2026_12", 28051, 100000)) == "28,051 of 100,000 steps • 28%"
+    # distance values are metres -> km, 1 decimal truncated, percent floored
+    assert p(_k("challenge_total_cycle_100km_2026_12", 0, 100000)) == "0 of 100.0 km • 0%"
+    assert p(_k("challenge_total_run_300km_2026_10", 100622.67, 300000)) == "100.6 of 300.0 km • 33%"
+    # swim stays in metres with thousands separators
+    assert p(_k("challenge_total_swim_4km_2026_12", 1000, 4000)) == "1,000 of 4,000 m • 25%"
+    # time values are seconds -> '23m' under an hour, '1h 34m' at/over, both sides
+    assert p(_k("challenge_total_walk_15_hours_2026_12", 1425.479, 54000)) == "23m of 15h • 2%"
+    assert p(_k("challenge_total_walk_15_hours_2026_12", 5640, 54000)) == "1h 34m of 15h • 10%"
+    assert p(_k("challenge_total_strength_4hr_2026_12", 2594.23, 14400)) == "43m of 4h • 18%"
+    # counts carry a noun where the key gives one
+    assert p(_k("challenge_total_activity_20_2026_12", 4, 20)) == "4 of 20 activities • 20%"
+    assert p(_k("challenge_total_25_likes_2026_12", 2, 25)) == "2 of 25 likes • 8%"
+    assert p(_k("challenge_add_photo_2026_12", 0, 3)) == "0 of 3 activities • 0%"
+    # expeditions: climb is elevation in metres, hike is distance in km
+    assert p(_k("virtual_climb_denaiil", 2068.267, 6190, kind="virtual")) == "2,068.2 of 6,190.0 m • 33%"
+    assert p(_k("virtual_hike_via_transilvanica", 227382, 1400000, kind="virtual")) == "227.3 of 1,400.0 km • 16%"
+    # a walk key can still be a distance (values in metres)
+    assert p(_k("challenge_total_walk_92mi_2026_10", 75273.94, 148059)) == "75.2 of 148.0 km • 50%"
+
+
+def test_icon_and_category_mapping():
+    icon = cp.challenge_icon
+    assert icon(_k("challenge_run_5k_2026_12")) == "shoe"
+    assert icon(_k("challenge_total_cycle_100km_2026_12")) == "bike"
+    assert icon(_k("challenge_indoor_cycling_total_10_hours_2026_12")) == "bike"
+    assert icon(_k("challenge_4_hours_trainingpeaks_202612")) == "bike"
+    assert icon(_k("challenge_total_swim_4km_2026_12")) == "waves"
+    assert icon(_k("challenge_total_step_100k_2026_12")) == "footprints"
+    assert icon(_k("challenge_total_walk_15_hours_2026_12")) == "footprints"
+    assert icon(_k("challenge_total_strength_4hr_2026_12")) == "dumbbell"
+    assert icon(_k("challenge_total_yoga_4hr_2026_12")) == "person"
+    assert icon(_k("virtual_climb_denaiil", kind="virtual")) == "mountain"
+    assert icon(_k("challenge_pacepro_15_sec_2026_12")) == "star"
+    cats = cp.challenge_categories
+    assert cats(_k("virtual_hike_x", kind="virtual")) == ["Expeditions", "Hiking"]
+    assert cats(_k("challenge_total_yoga_4hr_2026_12")) == ["Yoga"]
+    assert cats(_k("challenge_total_25_likes_2026_12")) == ["Social/Other"]
+
+
+def test_badge_art_prefers_garmin_image_with_icon_fallback():
+    with_uuid = cp._card(_k("challenge_run_5k_2026_12", uuid="48BB6B32D8254ACF85965335C42F1E88"), TODAY)
+    assert "https://connect.garmin.com/images/badges/xxhdpi/badge_48BB6B32D8254ACF85965335C42F1E88_lrg.png" in with_uuid
+    assert 'onerror="this.remove()"' in with_uuid and "<svg" in with_uuid  # fallback icon stays behind the img
+    without = cp._card(_k("challenge_run_5k_2026_12"), TODAY)
+    assert "connect.garmin.com" not in without and "<svg" in without
+
+
+def test_expedition_cards_carry_climb_hike_tag():
+    assert ">Climb<" in cp._card(_k("virtual_climb_denaiil", kind="virtual"), TODAY)
+    assert ">Hike<" in cp._card(_k("virtual_hike_via_transilvanica", kind="virtual"), TODAY)
+
+
+def test_page_has_filter_chips_and_card_categories():
+    body = cp.render_challenges_body(
+        [_k("challenge_total_step_100k_2026_12", 1, 2), _k("challenge_total_run_300km_2026_10", 1, 2),
+         _k("virtual_hike_x", 1, 2, kind="virtual")], [], "tok", TODAY)
+    assert 'data-filter="All"' in body and 'data-filter="Steps"' in body
+    assert 'data-filter="Running"' in body and 'data-filter="Expeditions"' in body and 'data-filter="Hiking"' in body
+    assert 'data-filter="Yoga"' not in body  # only categories actually present get a chip
+    assert 'data-cat="Expeditions Hiking"' in body
+    # no chips in the Today section
+    assert "data-filter=" not in cp.render_today_section([_k("challenge_total_step_100k_2026_12", 1, 2)], [], "tok", TODAY)
