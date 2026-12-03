@@ -2306,6 +2306,14 @@ function editorAction(act) {
   if (last) { const first = last.querySelector('input, select'); if (first) first.focus(); }
 }
 
+function cancelEdit() { state.editId = null; state.editDraft = null; return render(); }
+// Swipe the editor sheet down by its grabber to close it, like the Close button.
+// The shared helper arrives with the workout view script, after this one.
+document.addEventListener('DOMContentLoaded', () => {
+  if (!window.sheetDrag) return;
+  window.sheetDrag.bind(document.getElementById('app'), '.we-overlay .wd-grab', { sheet: h => h.closest('.wd-panel'), onDismiss: cancelEdit });
+});
+
 function render() {
   const body = state.tab === 'settings' ? settingsTab() : planTab();
   // The editor re-renders as steps are added or reshaped: keep its scroll and
@@ -2548,7 +2556,7 @@ document.getElementById('app').addEventListener('click', e => {
     const first = document.getElementById('rv-name'); if (first && (a === 'rv-open' || a === 'rv-edit')) first.focus();
     return;
   }
-  if (a === 'cancel-edit') { state.editId = null; state.editDraft = null; return render(); }
+  if (a === 'cancel-edit') return cancelEdit();
   if (a === 'save-edit') {
     const d = state.editDraft;
     if (!state.editId || !d || state.saving) return;
