@@ -233,6 +233,7 @@ def _line_chart(chart_id: str, series: list[tuple[date, float | None]], band: tu
         f'fill="transparent"><title>{_e(_day_short(d))}: {_e(_num(v, 1 if v is not None and v % 1 else 0))} {unit}</title></rect>'
         for i, (d, v) in enumerate(series))
     points = [{"d": _day_short(d), "v": v} for d, v in series]
+    points_json = json.dumps(points).replace("</", "<\\/")
     legend = [f'<span><i class="rc-lg-band"></i>{band_label}</span>'] if band else []
     if avg is not None and avg_label:
         legend.append(f'<span><i class="rc-lg-avg"></i>{avg_label}</span>')
@@ -244,7 +245,7 @@ def _line_chart(chart_id: str, series: list[tuple[date, float | None]], band: tu
       <svg viewBox="0 0 {_W} {_H}" preserveAspectRatio="none" class="ts-svg" role="img" aria-label="{chart_id} over 28 days">{"".join(parts)}{cols}</svg>
       <div class="rc-sp rc-small"><span>{_e(_day_short(first))}</span><span>{_e(_day_short(last))}</span></div>
       <div class="rc-legend">{"".join(legend)}</div>
-      <script type="application/json" data-points>{json.dumps(points).replace("</", "<\\/")}</script>
+      <script type="application/json" data-points>{points_json}</script>
     </div>"""
 
 
