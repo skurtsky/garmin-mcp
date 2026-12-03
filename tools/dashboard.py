@@ -661,7 +661,13 @@ def get_activity_week_data(week_offset: int = 0) -> dict:
 
 def get_dashboard_data(week_offset: int = 0, day: date | None = None) -> dict:
     """Public entry point — returns a snapshot, warm or cold."""
-    return build_dashboard_data(week_offset, day)
+    data = build_dashboard_data(week_offset, day)
+    # Challenges aren't part of the cached section pipeline; a failure leaves
+    # the section out rather than blanking Today.
+    from tools import challenges_page
+    data["challenges"], data["challenges_err"] = _safe(challenges_page.load_challenges)
+    data["pinned_challenges"] = challenges_page.get_pinned()
+    return data
 
 
 # ── FORMATTING HELPERS ──────────────────────────────────────────────────────
@@ -2784,12 +2790,15 @@ def _panel_today(data: dict, token: str | None = None) -> str:
         right.append(_no_plan_card(token))
     # A rest day opens In Focus on Recovery; a session day on Training status.
     focus = _in_focus(data, 1 if rest_day else 0, token)
+    from tools import challenges_page
+    ch = challenges_page.render_today_section(data.get("challenges"), data.get("pinned_challenges") or [], token)
     return (
         '<section class="panel tabpanel tp-today" style="flex-direction:column;gap:12px">'
         '<div class="today-mob" style="display:flex;flex-direction:column;gap:12px">'
         f'<div class="today-grid"><div class="today-col">{"".join(left)}</div>'
         f'<div class="today-col">{"".join(right)}</div></div>'
-        + focus + "</div>" + "".join(templates) + _desk_today(data, token, goal) + "</section>"
+        + focus + ch + "</div>" + "".join(templates) + _desk_today(data, token, goal)
+        + (f'<div class="td-challenges">{ch}</div>' if ch else "") + "</section>"
     )
 
 
