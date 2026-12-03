@@ -106,7 +106,8 @@ def test_pills_count_done_sessions_and_hide_empty_sports():
 
 def test_day_groups_commutes_missed_and_tags():
     all_ = _section(_panel(), "all")
-    assert all_.index("Fri 25") < all_.index("Thu 24") < all_.index("Wed 23")   # newest first
+    assert all_.index("Fri 25") < all_.index("Wed 23") < all_.index("Tue 22")   # newest first
+    assert all_.index("Wed 23") < all_.index("Thu 24")                          # missed Thu sits in its own section
     assert '<span class="act-today">Today</span>' in all_
     assert "Commute &times;2" in all_ and "Ottawa Cycling · auto-grouped" in all_
     assert "openActivityModal(4)" in all_ and "openActivityModal(5)" in all_    # children open the modal
@@ -227,3 +228,38 @@ def test_coming_up_lists_a_day_by_start_time():
     block = _section(_panel(extras=extras), "all")
     assert block.index("Gym") < block.index("Evening run")
     assert "Sat 26 · 05:30 · Zone 2" in block
+
+
+def _details(html, cls):
+    start = html.index(f'<details class="{cls}')
+    return html[start: html.index("</details>", start)]
+
+
+def test_completed_section_is_open_and_after_coming_up():
+    all_ = _section(_panel(), "all")
+    up, done = _details(all_, "act-upcoming"), _details(all_, "act-section act-completed")
+    assert all_.index(up) < all_.index(done)                       # Completed follows Coming up
+    assert done.startswith('<details class="act-section act-completed" open>')
+    assert '<details class="act-upcoming">' in up and " open" not in up.split(">")[0]   # still collapsed
+    assert "Completed · 7" in done
+
+
+def test_section_counts_match_rows():
+    for key, want in (("all", 7), ("bike", None)):
+        sec = _section(_panel(), key)
+        done = _details(sec, "act-section act-completed")
+        rows = len(re.findall(r'openActivityModal\(\d+\)" role="button"', done))
+        # commute children are rows too and carry the same onclick/role
+        n = int(re.search(r"Completed · (\d+)", done).group(1))
+        assert n == rows
+        if want:
+            assert n == want
+        assert "Easy run" not in done and "Missed" not in done    # missed isn't completed
+    all_ = _section(_panel(), "all")
+    missed = _details(all_, "act-section act-missed-section")
+    assert "Missed · 1" in missed and "Easy run" in missed
+
+
+def test_sport_filter_recounts_completed():
+    swim = _section(_panel(), "swim")
+    assert "Completed · 1" in swim and "Coming up" not in swim

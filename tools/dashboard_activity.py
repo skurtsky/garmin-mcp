@@ -487,10 +487,11 @@ def _missed_row(i) -> str:
         </div>"""
 
 
-def _log(items, today: date, offset: int) -> str:
+def _log(items, today: date, offset: int, kinds=("done", "missed")) -> str:
+    """Day-grouped rows for the given item kinds, newest day first."""
     groups = []
     for d in range(6, -1, -1):
-        its = [i for i in items if i["dow"] == d and i["kind"] != "planned"]
+        its = [i for i in items if i["dow"] == d and i["kind"] in kinds]
         if not its:
             continue
         its.sort(key=lambda i: i["time"], reverse=True)
@@ -517,6 +518,28 @@ def _log(items, today: date, offset: int) -> str:
         {"".join(rows)}
       </div>""")
     return "".join(groups)
+
+
+def _log_section(title: str, count: int, body: str, cls: str) -> str:
+    """An always-open dated section (Completed / Missed) headed like Coming up."""
+    if not body:
+        return ""
+    return (f'<details class="act-section {cls}" open><summary class="act-upcoming-head">'
+            f'<span class="section-title" style="margin:0">{title} · {count}</span>'
+            f'<span class="act-upcoming-caret">{_ph("caret-down", 14)}</span></summary>'
+            f'<div class="act-section-body">{body}</div></details>')
+
+
+def _completed(items, today: date, offset: int) -> str:
+    """The week's completed activities — expanded by default, after Coming up."""
+    n = sum(1 for i in items if i["kind"] == "done")
+    return _log_section("Completed", n, _log(items, today, offset, ("done",)), "act-completed")
+
+
+def _missed(items, today: date, offset: int) -> str:
+    """Missed planned sessions: not completed, so kept out of the Completed count."""
+    n = sum(1 for i in items if i["kind"] == "missed")
+    return _log_section("Missed", n, _log(items, today, offset, ("missed",)), "act-missed-section")
 
 
 def _pills(items) -> str:
@@ -562,7 +585,7 @@ def render_panel(week: dict | None, prev_week: dict | None, extras: dict | None,
     for key, label in FILTERS:
         its = [i for i in items if matches(i["group"], key)]
         prev = [i for i in prev_items if matches(i["group"], key)] if prev_items is not None else None
-        log = _log(its, today, offset)
+        log = _completed(its, today, offset) + _missed(its, today, offset)
         upcoming = _upcoming(its)
         empty = "" if log or upcoming else (
             '<div class="card act-filter-empty" style="padding:24px;align-items:center;font-size:12px;color:var(--color-neutral-500)">'
@@ -750,7 +773,7 @@ ACTIVITY_CSS = """
 .act-days.filtered .act-day.sel { opacity:1; }
 .act-days.filtered .act-day.sel .act-day-letter { font-weight:600; }
 /* The day filter hides rows with [hidden]; their own display:flex would win otherwise. */
-.act-group[hidden], .act-planned[hidden], .act-upcoming[hidden], .act-day-empty[hidden] { display:none; }
+.act-group[hidden], .act-planned[hidden], .act-upcoming[hidden], .act-section[hidden], .act-day-empty[hidden] { display:none; }
 .act-day-empty { padding:24px; align-items:center; font-size:12px; color:var(--color-neutral-500); }
 .act-row { display:flex; align-items:center; gap:12px; padding:12px; border-radius:8px; background:var(--color-surface);
   box-shadow:var(--shadow-sm); }
@@ -759,10 +782,12 @@ ACTIVITY_CSS = """
 .act-row.act-open { cursor:pointer; }
 .act-row.act-open:hover { border-color:var(--color-neutral-700); }
 .act-upcoming { display:flex; flex-direction:column; }
+.act-section { display:flex; flex-direction:column; }
+.act-section-body { display:flex; flex-direction:column; gap:18px; margin-top:8px; }
 .act-upcoming-head { display:flex; align-items:center; justify-content:space-between; cursor:pointer; list-style:none; padding:4px 0; }
 .act-upcoming-head::-webkit-details-marker { display:none; }
 .act-upcoming-caret { color:var(--color-neutral-500); display:inline-flex; transition:transform .15s ease; }
-.act-upcoming[open] .act-upcoming-caret { transform:rotate(180deg); }
+.act-upcoming[open] .act-upcoming-caret, .act-section[open] .act-upcoming-caret { transform:rotate(180deg); }
 .act-upcoming-body { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
 .act-tile { width:34px; height:34px; flex:0 0 auto; border-radius:9px; display:grid; place-items:center; }
 .act-title { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -838,6 +863,9 @@ ACTIVITY_JS = """
       if (day !== null && !upcoming.hidden) upcoming.open = true;
     }
     // A day with nothing on it says so, rather than leaving the list blank.
+    sec.querySelectorAll('.act-section').forEach(function (d) {
+      d.hidden = !d.querySelector('.act-group:not([hidden])');
+    });
     var log = sec.querySelector('.act-log'), empty = sec.querySelector('.act-day-empty');
     if (log && !empty) {
       empty = document.createElement('div');
