@@ -1256,12 +1256,13 @@ function raceOptionLabel(r) {
 }
 function goalRacePicker(c) {
   const g = state.goal && state.goal.goal;
-  const races = c.races || [];
+  const today = todayStr();
+  const races = (c.races || []).filter(r => r.date >= today || r.id === c.selectedRaceId);
   let h = '<div class="card elev-sm" style="margin:12px 18px; padding:16px;"><div class="card-title" style="margin-bottom:2px;">Goal race</div>'
     + '<div style="color:var(--color-neutral-400); font-size:13px; margin-bottom:12px;">Chosen from the races of '
     + '<a href="' + esc(appLink('/training-plan/seasons/' + encodeURIComponent(c.season.id))) + '">' + esc(c.season.name) + '</a>. '
     + 'Today, Trends and Fitness follow it while this plan is active.</div>';
-  if (!races.length) {
+  if (!(c.races || []).length) {
     h += '<a class="btn btn-secondary" href="' + esc(appLink('/training-plan/seasons/' + encodeURIComponent(c.season.id) + '/edit')) + '">Add races to this season</a>';
   } else {
     h += '<div class="field" style="margin-bottom:12px;"><select class="input" data-season-goal aria-label="Goal race"' + (state.seasonSaving ? ' disabled' : '') + '>'

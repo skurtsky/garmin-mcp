@@ -559,7 +559,7 @@ def _done_card(w: dict, act: dict, token) -> str:
     return f"""
         <a class="wd-card wd-done" href="{_e(_activity_link(act['garmin_id'], token))}" data-wd-activity="{int(act['garmin_id'])}">
           <div class="wd-done-top"><span class="wd-bar-c" style="background:{color}"></span>
-            <div style="flex:1;min-width:0"><div class="wd-kick wd-ink" style="{_ink(_DONE)}">Done with</div>
+            <div style="flex:1;min-width:0"><div class="wd-kick wd-ink" style="{_ink(_DONE)};text-transform:none">Done with</div>
               <div class="wd-done-n">{_e(act.get('name') or 'Garmin activity')}{f' · {_e(when)}' if when else ''}</div></div>
             <span class="wd-link">Open activity {_icon(_I_NEXT, 14)}</span></div>
           {f'<div class="wd-stats">{cells}</div>' if cells else ''}
@@ -608,7 +608,9 @@ def _purpose_badge(met) -> str:
         color, icon, text = _PURPOSE_NOT_MET, _I_CROSS, "Not met"
     else:
         color, icon, text = _PURPOSE_PENDING, _I_CLOCK, "Pending"
-    return (f'<span class="wd-badge wd-ink wd-purpose-badge" data-met="{"yes" if met is True else "no" if met is False else "pending"}" '
+    tip = (' title="Pending: this workout has not been matched to a completed activity yet."'
+           if met is None else "")
+    return (f'<span class="wd-badge wd-ink wd-purpose-badge" data-met="{"yes" if met is True else "no" if met is False else "pending"}"{tip} '
             f'style="background:{_tint(color, 18)};{_ink(color)}">{_icon(icon, 14, 2.4)}{text}</span>')
 
 
@@ -694,8 +696,12 @@ def _notes_cards(w: dict, after_notes: str = "") -> str:
     out = ""
     purpose = (w.get("purpose") or "").strip()
     if purpose:
+        pending_note = ('<small class="wd-purpose-sub" style="display:block;margin-top:4px;color:var(--color-neutral-500)">'
+                        "Pending: not yet matched to a completed activity.</small>"
+                        if w.get("purposeMet") is None else "")
         out += ('<section class="wd-card wd-purpose" aria-label="Purpose"><div class="wd-cardhead wd-purpose-head">'
-                f'<h3 class="wd-h">Purpose</h3>{_purpose_badge(w.get("purposeMet"))}</div><p>{_e(purpose)}</p></section>')
+                f'<h3 class="wd-h">Purpose</h3>{_purpose_badge(w.get("purposeMet"))}</div><p>{_e(purpose)}</p>'
+                f'{pending_note}</section>')
     description = (w.get("description") or "").strip()
     targets = [t.strip() for t in re.split(r"[;\n]", w.get("keyTargets") or "") if t.strip()]
     cues = (w.get("cues") or "").strip()

@@ -344,7 +344,7 @@ def render_nav_html(active: str | None = None, token: str | None = None, *,
 
     return (
         f"<style>{_NAV_STYLE}{_tab_style(tabs)}</style>"
-        f'<input type="checkbox" id="{_MORE_TOGGLE_ID}" class="gm-nav-more-toggle" aria-label="More">'
+        f'<input type="checkbox" id="{_MORE_TOGGLE_ID}" class="gm-nav-more-toggle" aria-label="More" tabindex="-1" aria-hidden="true">'
         f'<nav id="{NAV_ID}" aria-label="Site" ontouchstart=""><div class="gm-nav__pill">'
         f'<div class="gm-nav__title">{_e(title or "Ridgeline")}</div>'
         f"{items}{rail}"

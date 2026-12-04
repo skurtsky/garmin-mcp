@@ -98,6 +98,7 @@ def test_a_completed_workout_compares_plan_and_activity(plan):
     html = _view("w1-tue-run", token="t0k")["html"]
     assert ">Done</span>" in html and 'data-wd-complete="off"' in html and "Mark incomplete" in html
     assert "Done with" in html and "Orléans Running" in html
+    assert "text-transform:none\">Done with" in html
     assert "50:12" in html and "9.1 km" in html and "5:31 /km" in html and "148 bpm" in html
     assert "tab=activity&amp;activity=77&amp;from=plan&amp;token=t0k" in html
     assert "data-wd-send " not in html and "data-wd-skip" not in html     # done: neither applies
@@ -259,6 +260,7 @@ def test_coach_cards_tags_and_purpose_badge(plan):
     assert "Coach notes" in html and "Smooth pedal stroke" in html and "<li>85-95 rpm</li>" in html
     # No verdict yet: amber Pending; no review card without a review.
     assert 'data-met="pending"' in html and ">Pending</span>" in html.replace("</svg>", "") or "Pending" in html
+    assert "has not been matched to a completed activity" in html and "not yet matched" in html.lower()
     assert "Coach review" not in html
 
 
