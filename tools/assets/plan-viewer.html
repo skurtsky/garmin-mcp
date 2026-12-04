@@ -634,7 +634,15 @@ function atToday() {
   if (!wk) return false;
   return isMonth() ? state.monthKey === todayStr().slice(0, 7) : state.planWeekNumber === wk.weekNumber;
 }
+/* The plan holding today when it isn't this one (server-supplied, with
+   today's week in it), or null — then "This week" opens that plan there. */
+function todayElsewhere() {
+  const tp = SERVER.todayPlan;
+  return !todayWeek() && tp && tp.id !== SERVER.id ? tp : null;
+}
 function goToToday() {
+  const other = todayElsewhere();
+  if (other) return goToPlan(other, isMonth() ? { month: todayStr().slice(0, 7) } : { week: other.week });
   const wk = todayWeek();
   if (!wk || atToday()) return;
   if (isMonth()) state.monthKey = todayStr().slice(0, 7);
@@ -1050,8 +1058,9 @@ function planTab() {
       + '<div class="plan-bar"><div style="width:' + Math.max(pctDone, doneCount ? 2 : 0) + '%;"></div></div>'
     + '</div>'
     + '<div class="plan-head-nav">'
-      + '<button type="button" class="btn btn-secondary plan-today" data-act="go-today"' + (atToday() || !todayWeek() ? ' disabled' : '')
-        + ' title="' + (todayWeek() ? 'Jump back to ' + (month ? 'this month' : 'this week') : 'Today is outside this plan') + '">' + (month ? 'This month' : 'This week') + '</button>'
+      + '<button type="button" class="btn btn-secondary plan-today" data-act="go-today"' + (atToday() || !(todayWeek() || todayElsewhere()) ? ' disabled' : '')
+        + ' title="' + (todayWeek() ? 'Jump back to ' + (month ? 'this month' : 'this week')
+          : todayElsewhere() ? 'Jump to ' + (month ? 'this month' : 'this week') + ' in ' + esc(todayElsewhere().event) : 'Today is outside this plan') + '">' + (month ? 'This month' : 'This week') + '</button>'
       + '<div class="seg view-seg" role="group" aria-label="Plan view">'
         + '<button type="button" class="seg-opt' + (month ? '' : ' on') + '" data-act="view-week" aria-pressed="' + !month + '">Week</button>'
         + '<button type="button" class="seg-opt' + (month ? ' on' : '') + '" data-act="view-month" aria-pressed="' + month + '">Month</button>'

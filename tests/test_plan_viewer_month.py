@@ -205,3 +205,17 @@ def test_month_header_and_progress_carry_scope_labels():
     assert "This month:" in head
     assert "monthStats(state.monthKey)" in head
     assert "'Plan to date: '" in html.split("function planTab() {", 1)[1]
+
+
+def test_this_week_button_reaches_today_in_another_plan():
+    """Outside the viewed plan the today button opens the plan holding today
+    (server-supplied SERVER.todayPlan) at today's week or month; it is only
+    disabled when no plan holds today (#205)."""
+    html = _html()
+    elsewhere = html.split("function todayElsewhere() {", 1)[1].split("\n}", 1)[0]
+    assert "SERVER.todayPlan" in elsewhere and "!todayWeek()" in elsewhere
+    go = html.split("function goToToday() {", 1)[1].split("\n}", 1)[0]
+    assert "goToPlan(other, isMonth() ? { month: todayStr().slice(0, 7) } : { week: other.week })" in go
+    assert "(atToday() || !(todayWeek() || todayElsewhere()) ? ' disabled' : '')" in html
+    assert "'Today is outside this plan'" in html
+    assert "if (a === 'go-today') return goToToday();" in html
