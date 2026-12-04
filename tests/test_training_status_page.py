@@ -141,3 +141,62 @@ def test_today_card_links_to_the_page():
     assert '<a class="focus-card t-link" href="/training-status?token=abc" data-title="Training status"' in page
     past = dashboard.render_dashboard_html({**SAMPLE, "today": "2026-07-18", "date": "2026-07-12"}, token="abc")
     assert "/training-status?token=abc&amp;date=2026-07-12" in past
+
+
+def _old_parser_ts():
+    """A training_status_data row written by get_training_status before #197
+    added the detail fields (what the un-updated sync job stores, #204)."""
+    return {"date": "2026-10-15", "status": "PRODUCTIVE_2", "sport": "RUNNING", "acwr": 1.1,
+            "acwr_status": "OPTIMAL", "load_balance": "AEROBIC_HIGH_SHORTAGE",
+            "vo2max": {"running": 52.4, "cycling": None}}
+
+
+def _stored(monkeypatch, ts):
+    import db
+    rows = [{"metric_date": END, "training_status_data": ts, "readiness_data": None, "training_data": {}}]
+    monkeypatch.setattr(db, "is_configured", lambda: True)
+    monkeypatch.setattr(db, "get_training_status_days", lambda s, e: rows)
+    monkeypatch.setattr(db, "get_athlete_profile_from_db", lambda: {})
+    monkeypatch.setattr(tsp, "_local_now", lambda: datetime(2026, 10, 15, 9, 0, tzinfo=timezone.utc))
+
+
+def test_stored_row_without_load_focus_falls_back_to_live(monkeypatch):
+    """#204: a stored row lacking load_focus must not blank the Load Focus bars."""
+    _stored(monkeypatch, _old_parser_ts())
+    monkeypatch.setattr(tsp, "_live_day", lambda iso: {"ts": _ts(), "training": {}, "readiness": {}})
+    data = tsp.build_training_status_data(None)
+    assert data["days"]["2026-10-15"]["ts"]["load_focus"]["aerobic_low"] == {"load": 700, "min": 400, "max": 650}
+    page = tsp.render_training_status_html(data)
+    assert 'data-focus-bar="anaerobic"' in page and "optimal 400&ndash;650" in page
+    assert "weren't stored for this day" not in page
+
+
+def test_stored_row_kept_when_live_fallback_fails(monkeypatch):
+    _stored(monkeypatch, _old_parser_ts())
+    monkeypatch.setattr(tsp, "_live_day", lambda iso: {"ts": {}, "training": {}, "readiness": {}})
+    data = tsp.build_training_status_data(None)
+    assert data["days"]["2026-10-15"]["ts"]["status"] == "PRODUCTIVE_2"
+
+
+def test_load_focus_parsed_from_realistic_garmin_payload(monkeypatch):
+    """get_training_status maps metricsTrainingLoadBalanceDTOMap[device] to
+    load_focus with ranges (values from the live Dec 4, 2026 check)."""
+    from tools import health
+    raw = {"mostRecentTrainingStatus": {"latestTrainingStatusData": {"3442975663": {
+               "trainingStatusFeedbackPhrase": "PRODUCTIVE_2", "sport": "RUNNING",
+               "acuteTrainingLoadDTO": {"dailyAcuteChronicWorkloadRatio": 1.1}}}},
+           "mostRecentTrainingLoadBalance": {"metricsTrainingLoadBalanceDTOMap": {"3442975663": {
+               "trainingBalanceFeedbackPhrase": "AEROBIC_HIGH_SHORTAGE",
+               "monthlyLoadAnaerobic": 170.55, "monthlyLoadAnaerobicTargetMin": 66, "monthlyLoadAnaerobicTargetMax": 267,
+               "monthlyLoadAerobicHigh": 0.0, "monthlyLoadAerobicHighTargetMin": 400, "monthlyLoadAerobicHighTargetMax": 868,
+               "monthlyLoadAerobicLow": 708.01, "monthlyLoadAerobicLowTargetMin": 400, "monthlyLoadAerobicLowTargetMax": 801}}}}
+
+    class _Client:
+        def get_training_status(self, d):
+            return raw
+    monkeypatch.setattr(health, "get_client", lambda: _Client())
+    out = health.get_training_status("2026-12-04")
+    assert out["load_balance"] == "AEROBIC_HIGH_SHORTAGE"
+    assert out["load_focus"] == {"anaerobic": {"load": 170.55, "min": 66, "max": 267},
+                                 "aerobic_high": {"load": 0.0, "min": 400, "max": 868},
+                                 "aerobic_low": {"load": 708.01, "min": 400, "max": 801}}
