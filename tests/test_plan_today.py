@@ -215,7 +215,7 @@ def test_bike_zones_follow_ftp_and_lthr_overrides():
     p["overrides"] = {"ftp": 248}
     rows = plan_doc.zone_rows(p, "bike")
     assert rows[0] == {"zone": "1", "name": "Recovery", "watts": "0–136", "hr": "0–130"}
-    assert rows[4]["watts"] == "248–260" and rows[-1]["watts"] == "298+"
+    assert rows[4]["watts"] == "247–260" and rows[-1]["watts"] == "299+"
 
 
 def test_run_and_swim_zones_use_paces():
@@ -255,7 +255,7 @@ def test_the_ftp_dialogs_write_back_updates_the_plan(plan):
     assert ctx["ftp_test"]["applied"] is True
     ftp_row = next(t for t in ctx["thresholds"] if t["key"] == "ftp")
     assert ftp_row["plan"] == "248 W" and ftp_row["status"] == "Tested"
-    assert ctx["zones"]["bike"][4]["watts"] == "248–260"
+    assert ctx["zones"]["bike"][4]["watts"] == "247–260"
 
 
 def test_sync_drops_an_activity_deleted_from_garmin_and_links_its_replacement(monkeypatch, plan):

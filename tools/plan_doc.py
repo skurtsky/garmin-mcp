@@ -1067,6 +1067,31 @@ def _range(lo, hi, fmt=str) -> str:
     return a if a == b else f"{a}–{b}"
 
 
+def _contiguous_bounds(base: int, table) -> list[tuple[int, int | None]]:
+    """(low, high) integer bounds per zone: each high is the rounded % high,
+    each low is the previous zone's high + 1 (the first keeps its own low), so
+    no integer watt/bpm falls in a gap or in two zones. The top zone's high is
+    None (open-ended)."""
+    out = []
+    for i, (_, _, lo, hi) in enumerate(table):
+        low = _pct(base, lo) if i == 0 else out[-1][1] + 1
+        out.append((low, _pct(base, hi) if i < len(table) - 1 else None))
+    return out
+
+
+def _bounds_label(bounds, i: int) -> str:
+    low, high = bounds[i]
+    return f"{low}+" if high is None else _range(low, high)
+
+
+def _pace_low(table, i: int) -> int:
+    """Zone i's slower offset; when it equals the faster neighbour's slow-edge
+    (a shared second) it moves one second slower so no second is in two zones.
+    Other gaps between bands are by design and stay."""
+    lo = table[i][2]
+    return lo + 1 if any(j != i and table[j][3] == lo and table[j][2] < lo for j in range(len(table))) else lo
+
+
 def zone_rows(plan: dict, sport: str) -> list[dict]:
     """One sport's zones computed from the current thresholds (overrides over
     the plan's own values), the way the viewer computes them.
@@ -1079,26 +1104,25 @@ def zone_rows(plan: dict, sport: str) -> list[dict]:
     rows = []
     if sport == "bike":
         ftp, lthr = t.get("ftp"), t.get("bikeLthr")
-        for (zone, name, lo, hi), (_, _, hlo, hhi) in zip(BIKE_POWER_PCT_TABLE, HR_PCT_TABLE):
+        watts = _contiguous_bounds(ftp, BIKE_POWER_PCT_TABLE) if ftp else None
+        hrs = _contiguous_bounds(lthr, HR_PCT_TABLE) if lthr else None
+        for i, (zone, name, _, _) in enumerate(BIKE_POWER_PCT_TABLE):
             rows.append({"zone": zone, "name": name,
-                         "watts": _range(_pct(ftp, lo), _pct(ftp, hi)) if ftp else None,
-                         "hr": _range(_pct(lthr, hlo), _pct(lthr, hhi)) if lthr else None})
-        if ftp:
-            rows[-1]["watts"] = f"{_pct(ftp, BIKE_POWER_PCT_TABLE[-1][2])}+"
-        if lthr:
-            rows[-1]["hr"] = f"{_pct(lthr, HR_PCT_TABLE[-1][2])}+"
+                         "watts": _bounds_label(watts, i) if watts else None,
+                         "hr": _bounds_label(hrs, i) if hrs else None})
     elif sport == "run":
         lthr = t.get("runLthr")
         pace = single_pace_seconds(t.get("thresholdPace"))
-        for (zone, name, lo, hi), (_, _, plo, phi) in zip(HR_PCT_TABLE, RUN_PACE_OFFSET_TABLE):
+        hrs = _contiguous_bounds(lthr, HR_PCT_TABLE) if lthr else None
+        for i, (zone, name, _, _) in enumerate(HR_PCT_TABLE):
+            plo, phi = _pace_low(RUN_PACE_OFFSET_TABLE, i), RUN_PACE_OFFSET_TABLE[i][3]
             rows.append({"zone": zone, "name": name,
-                         "hr": _range(_pct(lthr, lo), _pct(lthr, hi)) if lthr else None,
+                         "hr": _bounds_label(hrs, i) if hrs else None,
                          "pace": _range(pace + plo, pace + phi, fmt_mmss) if pace is not None else None})
-        if lthr:
-            rows[-1]["hr"] = f"{_pct(lthr, HR_PCT_TABLE[-1][2])}+"
     elif sport == "swim":
         css = single_pace_seconds(t.get("css"))
-        for zone, name, lo, hi in SWIM_PACE_OFFSET_TABLE:
+        for i, (zone, name, _, hi) in enumerate(SWIM_PACE_OFFSET_TABLE):
+            lo = _pace_low(SWIM_PACE_OFFSET_TABLE, i)
             rows.append({"zone": zone, "name": name,
                          "pace": _range(css + lo, css + hi, fmt_mmss) if css is not None else None})
     return rows
