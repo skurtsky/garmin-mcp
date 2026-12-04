@@ -308,6 +308,10 @@ def _stat(label: str, value: str, change: str = "", up: bool | None = None, extr
             f'{_change_line(change, up)}{extra}</div>')
 
 
+def _sessions(n: int) -> str:
+    return f"{n} session{'' if n == 1 else 's'}"
+
+
 def _summary(items, prev_items, key: str, plan_total) -> str:
     cur = _totals(items)
     prev = _totals(prev_items) if prev_items is not None else None
@@ -329,10 +333,12 @@ def _summary(items, prev_items, key: str, plan_total) -> str:
     legend = "".join(f'<span class="act-leg"><span style="background:{SPORTS[g][1]}"></span>{SPORTS[g][0]} {dur(m)}</span>'
                      for g, m in parts)
     kicker = '<div class="kicker" style="color:var(--color-neutral-600);margin-bottom:-8px">vs last week</div>' if prev else ""
+    counts = (f'<div style="font-size:12px;color:var(--color-neutral-500)">{_sessions(cur["n"])} this week vs {prev["n"]} last week</div>'
+              if prev else "")
     up = (lambda a, b: prev is not None and a >= b)
     return f"""
       <div class="card act-summary">
-        {kicker}
+        {kicker}{counts}
         <div class="act-stats">
           {_stat("Distance", f'{cur["km"]:.2f}<span style="font-size:12px;color:var(--color-neutral-500)"> km</span>', km_c, up(cur["km"], (prev or {}).get("km", 0)))}
           {_stat("Time", dur(cur["min"]), time_c, up(cur["min"], (prev or {}).get("min", 0)))}

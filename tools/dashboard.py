@@ -1326,6 +1326,8 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
   #tab-trends:checked ~ .topbar .week-pill, #tab-activity:checked ~ .topbar .week-pill,
   #tab-gear:checked ~ .topbar .week-pill { display:none; }
   .tabpanels { padding:20px 24px 32px; }
+  /* Trends is a single column of charts: keep it a readable width, centred like the rest. */
+  .tp-trends { width:100%; max-width:1040px; margin-left:auto; margin-right:auto; box-sizing:border-box; }
   .today-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; align-items:start; }
   .today-col { display:flex; flex-direction:column; gap:12px; min-width:0; }
   .sess-nav { display:grid; }

@@ -85,6 +85,7 @@ def test_summary_vs_last_week_with_planned_load():
     assert '<div style="font-size:24px">502</div>' in all_ and "↑ 136%" in all_
     assert '<div style="font-size:24px">7</div>' in all_ and "↑ 5" in all_
     assert "502 / 505 planned" in all_
+    assert "7 sessions this week vs 2 last week" in all_
     assert "Bike " in all_ and "Climb 55 min" in all_          # the breakdown legend
     # Planned load only on the All filter.
     assert "planned</div>" not in _section(_panel(), "bike")
@@ -92,7 +93,7 @@ def test_summary_vs_last_week_with_planned_load():
 
 def test_no_previous_week_hides_the_changes():
     all_ = _section(_panel(prev_week=None), "all")
-    assert "vs last week" not in all_ and "↑" not in all_.split("Daily load")[0]
+    assert "vs last week" not in all_ and "last week</div>" not in all_ and "↑" not in all_.split("Daily load")[0]
 
 
 def test_pills_count_done_sessions_and_hide_empty_sports():

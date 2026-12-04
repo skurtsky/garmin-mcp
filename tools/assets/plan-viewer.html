@@ -1193,7 +1193,11 @@ function settingsPane(key) {
   } else {
     h += '<div class="card elev-sm" style="margin:12px 18px 24px; padding:16px;">'
       + '<div class="card-title" style="margin-bottom:4px;">About</div>'
-      + '<div style="font-size:13px; color:var(--color-neutral-300); line-height:1.6;">Garmin dashboard and ' + esc(PLAN.meta.generatedBy || 'Claude Coach') + ' plan viewer.</div></div>';
+      + '<div style="font-size:13px; color:var(--color-neutral-300); line-height:1.6;">'
+      + '<p style="margin:0 0 6px;">Ridgeline is the athlete\'s training dashboard, built over their Garmin data and training plans.</p>'
+      + '<p style="margin:0 0 6px;">Activity and health data come from Garmin via the Ridgeline MCP server. Plans and seasons are managed in this app (' + esc(PLAN.meta.generatedBy || 'Claude Coach') + ' plan viewer).</p>'
+      + '<p style="margin:0;"><a href="https://github.com/skurtsky/garmin-mcp" target="_blank" rel="noopener">Source on GitHub</a></p>'
+      + '</div></div>';
   }
   return h;
 }
@@ -2922,6 +2926,7 @@ if (state.tab === 'settings') setView('settings');
   .set-wrap:not(.set-root) .set-pagehead { display:flex; }
 }
 @media (min-width: 900px) {
+  .set-wrap { max-width:1060px; margin:0 auto; }
   .set-grid { display:grid; grid-template-columns:280px minmax(0,720px); gap:8px 16px; align-items:start; padding:0 6px; }
   .set-list { padding:12px 0 12px 18px; gap:4px; position:sticky; top:12px; }
   .set-cat { background:transparent; box-shadow:none; }
