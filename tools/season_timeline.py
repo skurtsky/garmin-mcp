@@ -110,6 +110,7 @@ def build(season: dict, plans: list[dict], today: date) -> dict:
             continue
         _fill(col, plan, week)
 
+    _label_phases(columns)
     races = _races(season, plans, col_of)
     for col in columns:
         if col["kind"] == "unplanned" and col["index"] > 1:
@@ -128,6 +129,18 @@ def build(season: dict, plans: list[dict], today: date) -> dict:
     }
 
 
+def _label_phases(columns: list[dict]) -> None:
+    """``phaseLabel`` on each planned column: the phase name, suffixed with the plan's event
+    when that phase name occurs in more than one plan on the timeline."""
+    owners: dict[str, set] = {}
+    for c in columns:
+        if c["planId"] and c["phase"]:
+            owners.setdefault(c["phase"], set()).add(c["planId"])
+    for c in columns:
+        phase = c["phase"] if c["planId"] else None
+        c["phaseLabel"] = (f"{phase} · {c['planEvent']}" if phase and len(owners[phase]) > 1 else phase)
+
+
 def _bands(columns: list[dict]) -> list[dict]:
     """Runs of weeks in the same plan and phase (or the same unplanned gap), for the phase band."""
     bands: list[dict] = []
@@ -137,7 +150,8 @@ def _bands(columns: list[dict]) -> list[dict]:
             bands[-1]["to"] = c["index"]
         else:
             bands.append({"key": key, "kind": "phase" if c["planId"] else "unplanned", "planId": c["planId"],
-                          "name": c["phase"] if c["planId"] else "Unplanned", "from": c["index"], "to": c["index"]})
+                          "name": c["phase"] if c["planId"] else "Unplanned",
+                          "label": c["phaseLabel"] if c["planId"] else "Unplanned", "from": c["index"], "to": c["index"]})
     for b in bands:
         del b["key"]
     return bands
@@ -200,4 +214,5 @@ def _next_a_race(races: list[dict], today: date) -> dict | None:
         return None
     race = min(ahead, key=lambda r: r["date"])
     days = (_day(race["date"]) - today).days
-    return {"id": race["id"], "name": race["name"], "date": race["date"], "days": days, "weeks": days // 7}
+    return {"id": race["id"], "name": race["name"], "date": race["date"], "days": days, "weeks": days // 7,
+            "extraDays": days % 7}

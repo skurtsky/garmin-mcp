@@ -241,7 +241,7 @@ def test_weeks_to_the_next_a_race(client, season):
 
     text = _view(client, season).text
 
-    assert "<b>39 wk</b>" in text and "Tremblant · Jun 20, 2027 (277 days)" in text
+    assert "<b>39 wk 4 d</b>" in text and "Tremblant · Jun 20, 2027 (277 days)" in text
 
 
 def test_with_no_a_race_ahead_the_stat_says_so(client, season):
@@ -301,3 +301,29 @@ def test_the_page_reads_plans_in_one_call(client, season, monkeypatch):
 
     assert r.status_code == 200 and calls == []   # just db.get_plans_with_completion (b overlaps a, so a keeps the weeks)
     assert re.search(r'role="group" aria-label="Season timeline of 5 weeks across 1 plan', r.text)
+
+
+def test_countdown_weeks_and_days_agree_with_the_day_count(client, season):
+    season_service.update_season(season, {"endDate": "2027-09-30"})
+    season_service.add_race(season, {"name": "Tremblant", "date": "2027-06-20", "priority": "A", "type": "70.3"})
+    text = _view(client, season).text
+    assert 39 * 7 + 4 == 277 and "<b>39 wk 4 d</b>" in text
+
+
+def test_countdown_of_whole_weeks_has_no_zero_days(client, season):
+    season_service.update_season(season, {"endDate": "2027-09-30"})
+    season_service.add_race(season, {"name": "Even", "date": "2026-09-23", "priority": "A", "type": "70.3"})
+    text = _view(client, season).text
+    assert "<b>1 wk</b>" in text and " 0 d" not in text
+
+
+def test_plan_derived_race_row_has_type_and_dash_goal():
+    from tools import season_view
+    tl = {"weeks": [{"index": 1, "planId": None}], "races": [
+        {"name": "Tune-Up", "date": "2026-09-19", "priority": "C", "type": "other", "goal": "",
+         "location": "", "col": 1, "fromPlan": True, "id": None},
+        {"name": "Real", "date": "2026-09-20", "priority": "A", "type": "70.3", "goal": "Sub 5",
+         "location": "", "col": 1, "fromPlan": False, "id": "r1"}]}
+    html = season_view._races_table({"timeline": tl}, None)
+    assert "From the plan</td><td>—</td>" in html
+    assert "Sub 5</td>" in html

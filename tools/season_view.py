@@ -203,8 +203,8 @@ def _chart(tl: dict, token: str | None) -> str:
                 out.append(f'<text class="s-gaptxt" x="{x + w / 2:.1f}" y="{BAND_Y + 11.5}" text-anchor="middle">Unplanned</text>')
             continue
         out.append(f'<rect x="{x:.1f}" y="{BAND_Y}" width="{w:.1f}" height="{BAND_H}" rx="3" fill="{_color(b["name"])}"/>')
-        if b["name"] and len(b["name"]) * 6.2 + 8 <= w:
-            out.append(f'<text class="s-phase" x="{x + w / 2:.1f}" y="{BAND_Y + 11.5}" text-anchor="middle">{_e(b["name"])}</text>')
+        if b["name"] and len(b["label"]) * 6.2 + 8 <= w:
+            out.append(f'<text class="s-phase" x="{x + w / 2:.1f}" y="{BAND_Y + 11.5}" text-anchor="middle">{_e(b["label"])}</text>')
 
     # plan names and the seam where the next plan starts
     for i, p in enumerate(tl["plans"]):
@@ -231,7 +231,7 @@ def _chart(tl: dict, token: str | None) -> str:
         else:
             title = f"{c['planEvent']} · week {c['weekNumber']}"
             tip = (f"<b>{_e(title)}</b> · season week {c['index']}<br>{_e(dates)}"
-                   f"{' · ' + _e(c['phase']) if c['phase'] else ''}{' · recovery' if c['recovery'] else ''}"
+                   f"{' · ' + _e(c['phaseLabel']) if c['phase'] else ''}{' · recovery' if c['recovery'] else ''}"
                    f"<br>{_e(c['text'])}")
             label = f"{title}, {dates}: {c['text']}"
         cls = "s-wk" + (" static" if kind == "unplanned" else "") + (" today" if c["isToday"] else "")
@@ -342,7 +342,8 @@ def _stats(tl: dict) -> str:
     includes = " · includes targets" if tot["includesTargets"] else ""
     avg = fmt_hours(tot["averagePerWeek"]) if tot["averagePerWeek"] is not None else "—"
     if nxt:
-        when = (f"{nxt['weeks']} wk" if nxt["days"] >= 7 else f"{nxt['days']} d")
+        when = (f"{nxt['weeks']} wk" + (f" {nxt['extraDays']} d" if nxt["extraDays"] else "")
+                if nxt["days"] >= 7 else f"{nxt['days']} d")
         race = (f'{_e(nxt["name"])} · {_e(_md(_day(nxt["date"]), True))} ({nxt["days"]} days)')
     else:
         when, race = "—", "No A race ahead"
@@ -397,8 +398,8 @@ def _plans_table(season: dict, data: dict, token: str | None) -> str:
         targets = any(c["kind"] == "target" or c["skeletonHours"] for c in mine)
         phases = []
         for c in mine:
-            if c["phase"] and c["phase"] not in phases:
-                phases.append(c["phase"])
+            if c["phaseLabel"] and c["phaseLabel"] not in phases:
+                phases.append(c["phaseLabel"])
         href = _url("/training-plan", token, plan=None if p["status"] == "active" else p["id"])
         rows.append(
             f'<tr><td><a href="{_e(href)}">{_e(p["event"])}</a></td><td>{_e(p["status"])}</td>'
@@ -432,8 +433,8 @@ def _races_table(data: dict, token: str | None) -> str:
         rows.append(
             f'<tr><td><span class="prio {r["priority"]}">{r["priority"]}</span> {_e(r["name"])}'
             f'{" <span class=sub>(from the plan)</span>" if r["fromPlan"] else ""}</td>'
-            f'<td>{_e(r["date"])}</td><td>{_e(season_doc.RACE_TYPES.get(r["type"], "Race") if not r["fromPlan"] else "")}</td>'
-            f'<td>{_e(r["goal"])}</td><td>{where}</td></tr>')
+            f'<td>{_e(r["date"])}</td><td>{_e(season_doc.RACE_TYPES.get(r["type"], "Race") if not r["fromPlan"] else "From the plan")}</td>'
+            f'<td>{_e(r["goal"] or "—")}</td><td>{where}</td></tr>')
     return ('<div class="table-wrap"><table><thead><tr><th>Race</th><th>Date</th><th>Type</th><th>Goal</th>'
             f'<th>Week in a plan</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>')
 
