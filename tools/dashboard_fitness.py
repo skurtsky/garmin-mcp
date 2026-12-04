@@ -196,6 +196,7 @@ def thresholds(plan: dict | None, athlete: dict | None, history: dict | None) ->
         <span class="thr-col" style="text-align:right">Plan</span>
       </div>
       <div class="card thr-card">{"".join(rows)}</div>
+      <div style="font-size:11px;color:var(--color-neutral-500);margin:8px 2px 0;line-height:1.5">Plan values are the source of truth — workouts are built from them. Garmin is shown for reference only. The 12 mo column is the trend from recorded tests (blank when no tests are recorded).</div>
       {"".join(dialogs)}"""
 
 

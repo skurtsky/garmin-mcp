@@ -511,3 +511,34 @@ def test_create_plan_validation_flags_bad_rouvy_links():
     paths = {e["path"]: e["message"] for e in errors if str(e["path"]).endswith(".rouvy")}
     assert len(paths) == 2, errors
     assert any("only go on bike" in m for m in paths.values()) and any("rouvy.com" in m for m in paths.values())
+
+
+def _span(label):
+    lo, _, hi = label.replace("–", "-").partition("-") if not label.endswith("+") else (label[:-1], "", None)
+    return int(lo), (int(hi) if hi else None)
+
+
+def _pace_secs(label):
+    def sec(x):
+        m, s = x.split(":")
+        return int(m) * 60 + int(s)
+    parts = label.split("–")
+    return sec(parts[0]), sec(parts[-1])
+
+
+def test_zone_ranges_are_contiguous_and_paces_do_not_overlap():
+    plan = sample_plan()
+    plan["overrides"] = {"ftp": 248, "bikeLthr": 158, "runLthr": 171}
+    for sport, key, ceiling in (("bike", "watts", 248 * 2), ("bike", "hr", 200), ("run", "hr", 220)):
+        rows = plan_doc.zone_rows(plan, sport)
+        spans = [_span(r[key]) for r in rows]
+        assert spans[-1][1] is None                      # top zone open-ended
+        for n in range(spans[0][0], ceiling):
+            owners = [i for i, (lo, hi) in enumerate(spans) if n >= lo and (hi is None or n <= hi)]
+            assert len(owners) == 1, (sport, key, n, owners)
+    watts = [r["watts"] for r in plan_doc.zone_rows(plan, "bike")]
+    assert watts[0] == "0–136" and watts[1].startswith("137–")
+    for sport in ("run", "swim"):
+        spans = sorted(_pace_secs(r["pace"]) for r in plan_doc.zone_rows(plan, sport))
+        for (_, hi), (lo, _) in zip(spans, spans[1:]):
+            assert hi < lo, (sport, spans)
