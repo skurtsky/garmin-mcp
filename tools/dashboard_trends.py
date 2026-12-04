@@ -313,7 +313,7 @@ def compare(fit: dict | None, trends: dict | None, days: int) -> str:
       <div class="card" style="padding:16px;gap:14px">
         <div class="tc-chips">{chips}</div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-          <div style="font-size:12px;color:var(--color-neutral-500)">Each line is scaled to its own range so trends can be compared. Hover to read a day.</div>
+          <div style="font-size:12px;color:var(--color-neutral-500)">Each line is scaled to its own range so trends can be compared. Hover to read a day. Gaps in a line mean no data was recorded that day.</div>
           <div class="tc-date" style="font-size:12px;color:var(--color-neutral-300)"></div></div>
         <div class="tc-yaxis" aria-label="Y axis: each line's low and high"></div>
         <div class="tc-chart"></div>

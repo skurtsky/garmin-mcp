@@ -75,6 +75,7 @@ def test_master_chart_offers_acute_load_and_steps():
     for k in ("training_load", "steps"):
         trends["metrics"][k] = {"daily": trends["metrics"]["hrv"]["daily"]}
     html = dt.compare(_fit(), trends, 30)
+    assert "Gaps in a line mean no data was recorded that day." in html
     for k in ("training_load", "steps", "hrv", "fitness"):
         assert f'data-tc-key="{k}"' in html
 
