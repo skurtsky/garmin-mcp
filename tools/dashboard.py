@@ -1845,7 +1845,7 @@ def _plan_workout_template(w: dict, when: str, token: str | None) -> str:
             done = f"""
         <div class="t-act actcard-click" onclick="openActivityModal({int(act['id'])})" role="button" tabindex="0">
           {_ph("check-circle", 18, _DONE_COLOR)}
-          <div style="flex:1;min-width:0;font-size:13px">Done with {_e(act.get("name") or "Garmin activity")}
+          <div style="flex:1;min-width:0;font-size:13px;text-transform:none">Done with {_e(act.get("name") or "Garmin activity")}
             <div style="font-size:11px;color:var(--color-neutral-500)">{_e(facts)}</div></div>
           {_ph("caret-right", 14, "var(--color-neutral-600)")}
         </div>"""
@@ -2079,7 +2079,8 @@ def _focus_training_status(data: dict, days: int = 7, token: str | None = None) 
     load_focus = _label(ts.get("load_balance")) if ts.get("load_balance") else None
     segs = "".join(
         f'<div class="js-bar" data-date="{_e(_short_date(d.get("date")) or d.get("date"))}" '
-        f'data-value="{_e(_training_status_info(d.get("status"))[0])}" style="flex:1;height:16px;border-radius:3px;'
+        f'data-value="{_e(_training_status_info(d.get("status"))[0])}" '
+        f'title="{_e((_short_date(d.get("date")) or str(d.get("date") or "")) + ": " + _training_status_info(d.get("status"))[0])}" style="flex:1;height:16px;border-radius:3px;'
         f'background:{_training_status_info(d.get("status"))[1]}'
         f'{";box-shadow:0 0 0 1px var(--color-text)" if i == len(history) - 1 else ""}"></div>'
         for i, d in enumerate(history)
@@ -2115,6 +2116,7 @@ def _focus_training_status(data: dict, days: int = 7, token: str | None = None) 
           </div>
           <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--color-neutral-600)">
             <span>Detraining</span><span>0.8</span><span>Optimal</span><span>1.3</span><span>High risk</span></div>
+          <div class="t-ratio-legend" style="font-size:10px;color:var(--color-neutral-600)">Optimal 0.8&ndash;1.3 &middot; below is detraining, above is high risk</div>
         </div>"""
     body = f"""
         <div style="display:flex;align-items:center;gap:12px">

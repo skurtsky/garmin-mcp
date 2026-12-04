@@ -243,3 +243,11 @@ def test_inject_nav_adds_theme_boot_once_and_is_idempotent():
 def test_nav_remembers_scroll_across_form_posts():
     nav = navbar.render_nav_html("today")
     assert "gm-form-scroll" in nav and "scrollTo(0,s.y)" in nav
+
+
+def test_more_toggle_input_is_not_a_focusable_control_but_its_label_targets_it():
+    nav = navbar.render_nav_html(None, "t0k")
+    tag = nav[nav.index('<input type="checkbox"'):].split(">", 1)[0]
+    assert 'tabindex="-1"' in tag and 'aria-hidden="true"' in tag and 'class="gm-nav-more-toggle"' in tag
+    toggle_id = tag.split('id="', 1)[1].split('"', 1)[0]
+    assert f'<label for="{toggle_id}" class="gm-nav__more-btn' in nav

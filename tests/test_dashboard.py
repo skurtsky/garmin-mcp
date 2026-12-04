@@ -652,6 +652,8 @@ def test_in_focus_training_status_shows_the_last_seven_days():
     strip = focus.split("Load ratio", 1)[0]
     assert strip.count('class="js-bar"') == 7
     assert ">Today<" in strip
+    assert strip.count('class="js-bar" data-date=') == 7 and strip.count('" title="') >= 7
+    assert "Optimal 0.8&ndash;1.3" in focus
 
 
 @pytest.mark.parametrize("raw, expected_label", [
