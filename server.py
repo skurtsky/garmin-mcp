@@ -29,6 +29,8 @@ from tools.health import (
     get_daily_health,
     get_training_status,
     get_training_readiness,
+    get_body_composition as get_body_composition_impl,
+    add_body_composition as add_body_composition_impl,
 )
 from tools.trends import (
     get_performance_predictions,
@@ -316,6 +318,50 @@ def daily_health(date: str = 'today') -> dict:
         date: Date in YYYY-MM-DD format, or 'today' / 'yesterday'
     """
     return db_first.daily_payload("health_data", date, get_daily_health)
+
+
+@mcp.tool()
+def body_composition(start_date: str, end_date: str) -> dict:
+    """
+    Get the athlete's weigh-ins / body-composition entries (weight, body fat,
+    BMI, hydration, muscle and bone mass where recorded) between two dates.
+    Read live from Garmin.
+
+    Args:
+        start_date: Start date YYYY-MM-DD (inclusive), or 'today' / 'yesterday'
+        end_date:   End date YYYY-MM-DD (inclusive), or 'today' / 'yesterday'
+    """
+    return get_body_composition_impl(start_date, end_date)
+
+
+@mcp.tool()
+def add_body_composition(
+    timestamp: str,
+    weight_kg: float,
+    percent_fat: Optional[float] = None,
+    bmi: Optional[float] = None,
+    percent_hydration: Optional[float] = None,
+    muscle_mass_kg: Optional[float] = None,
+    bone_mass_kg: Optional[float] = None,
+) -> dict:
+    """
+    Add ONE weigh-in to Garmin Connect (uploaded as a FIT weight-scale file).
+    Past timestamps are supported, so old weigh-ins can be backfilled.
+
+    Args:
+        timestamp:         ISO timestamp, e.g. 2026-11-01T07:30:00
+        weight_kg:         Weight in kilograms
+        percent_fat:       Optional body fat %
+        bmi:               Optional BMI
+        percent_hydration: Optional body hydration %
+        muscle_mass_kg:    Optional muscle mass in kg
+        bone_mass_kg:      Optional bone mass in kg
+    """
+    return add_body_composition_impl(
+        timestamp, weight_kg, percent_fat=percent_fat, bmi=bmi,
+        percent_hydration=percent_hydration, muscle_mass_kg=muscle_mass_kg,
+        bone_mass_kg=bone_mass_kg,
+    )
 
 
 @mcp.tool()
