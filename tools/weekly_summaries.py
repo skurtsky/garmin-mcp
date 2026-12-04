@@ -415,6 +415,27 @@ def render_missing_week_html(identifier: str, weeks: list[dict],
     return _page("No report for that week", body, token)
 
 
+def render_stale_latest_html(expected: date, latest: dict,
+                             token: str | None = None) -> str:
+    """Placeholder shown at /weekly-summary when the newest report is stale."""
+    name = week_label(expected)
+    body = (
+        f"<h1>{_e(name)}: report not ready</h1>"
+        f'<div class="meta">The report for {_e(name)} has not been generated '
+        "yet.</div>"
+        '<div class="card">'
+        "<p>Weekly reports are generated early on Monday mornings. Check back "
+        "then.</p>"
+        f'<p>The latest available report is '
+        f'<a href="{_e(_url(latest["url"], token))}">{_e(latest["label"])}</a>.</p>'
+        "</div>"
+        '<div class="links">'
+        f'<a href="{_e(_url(latest["url"], token))}">Latest available report</a>'
+        "</div>"
+    )
+    return _page(f"{name}: report not ready", body, token)
+
+
 # ── ROUTES ────────────────────────────────────────────────────────────────────
 
 # Reports are regenerated in place for the current week, so never let an
@@ -434,12 +455,29 @@ def _serve_week(identifier: str, token: str | None):
     return HTMLResponse(inject_nav(page, identifier, weeks, token), headers=_NO_STORE)
 
 
+def _today() -> date:
+    """Today's date. A seam so tests can pin the clock."""
+    return date.today()
+
+
+def expected_week() -> date:
+    """Monday of the last completed week."""
+    today = _today()
+    return today - timedelta(days=today.weekday() + 7)
+
+
 async def serve_latest(request):
     """GET /weekly-summary — the most recent report, with navigation."""
     token = request.query_params.get("token")
     latest = latest_week()
     if latest is None:
         return HTMLResponse(render_no_summaries_html(token), headers=_NO_STORE)
+    expected = expected_week()
+    if parse_week_id(latest["id"]) < expected:
+        return HTMLResponse(
+            render_stale_latest_html(expected, latest, token),
+            headers=_NO_STORE,
+        )
     return _serve_week(latest["id"], token)
 
 

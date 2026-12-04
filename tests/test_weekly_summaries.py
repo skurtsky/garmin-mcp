@@ -6,6 +6,7 @@ and the routes are exercised with Starlette's TestClient, so no Garmin session
 and no Azure File Share are involved.
 """
 import json
+from datetime import date
 
 import pytest
 from starlette.testclient import TestClient
@@ -34,6 +35,13 @@ def summary_dir(tmp_path, monkeypatch):
     target = tmp_path / "weekly-summaries"
     monkeypatch.setenv("WEEKLY_SUMMARY_DIR", str(target))
     return target
+
+
+@pytest.fixture(autouse=True)
+def today(monkeypatch):
+    """Pin "today" so the expected (last completed) week is WEEK_C."""
+    # Sunday Aug 30, 2026 → this week's Monday is Aug 24, expected week Aug 17.
+    monkeypatch.setattr(ws, "_today", lambda: date(2026, 8, 30))
 
 
 @pytest.fixture
@@ -254,6 +262,32 @@ def test_get_latest_serves_the_newest_week_with_nav(client):
     assert "Weekly summary C" in r.text
     assert 'href="/weekly-summary/20260803?token=t0k"' in r.text
     assert r.headers["content-type"].startswith("text/html")
+
+
+def test_get_latest_serves_report_when_it_is_the_expected_week(client):
+    ws.save_summary(WEEK_B, _report("B"))
+    ws.save_summary(WEEK_C, _report("C"))
+
+    r = client.get("/weekly-summary")
+
+    assert r.status_code == 200
+    assert "Weekly summary C" in r.text
+    assert "not ready" not in r.text
+
+
+def test_get_latest_serves_a_stale_placeholder_naming_the_expected_week(client):
+    ws.save_summary(WEEK_A, _report("A"))
+    ws.save_summary(WEEK_B, _report("B"))
+
+    r = client.get("/weekly-summary", params={"token": "t0k"})
+
+    assert r.status_code == 200
+    assert "Week of Aug 17, 2026" in r.text
+    assert "has not been generated" in r.text
+    assert "Monday mornings" in r.text
+    assert 'href="/weekly-summary/20260810?token=t0k"' in r.text
+    assert "Weekly summary B" not in r.text
+    assert r.headers["cache-control"] == "no-store"
 
 
 def test_get_specific_week_serves_that_week(client):
