@@ -143,7 +143,12 @@ def build_training_status_data(day_param: str | None = None) -> dict:
         if err:
             logger.warning("Training status: stored days unavailable: %s", err)
         athlete = _safe(db.get_athlete_profile_from_db)[0] or {}
-    if not (days.get(day.isoformat()) or {}).get("ts"):
+    # A stored payload without 'load_focus' came from a get_training_status
+    # that predates the page's detail fields (#204: the sync job was still on
+    # the old image), so treat it as a miss and fetch the day live. A live
+    # failure leaves the stored payload in place.
+    stored_ts = (days.get(day.isoformat()) or {}).get("ts")
+    if not stored_ts or "load_focus" not in stored_ts:
         live = _live_day(day.isoformat())
         days[day.isoformat()] = {**days.get(day.isoformat(), {}), **{k: v for k, v in live.items() if v}}
     return {"date": day.isoformat(), "today": today.isoformat(), "days": days, "athlete": athlete}
