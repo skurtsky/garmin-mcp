@@ -355,3 +355,21 @@ def test_race_workouts_and_the_plan_event_are_reported_once(fake_db):
     (p,) = plan_service.timeline_plans(["test-block-2026"])
 
     assert p["races"] == [{"date": "2026-09-22", "name": "Fall 10K"}]
+
+
+def test_next_a_race_weeks_and_remainder_days_add_up():
+    nxt = build(season(endDate="2027-09-30", races=[race("T", "2027-06-20")]), [], TODAY)["nextARace"]
+    assert nxt["weeks"] * 7 + nxt["extraDays"] == nxt["days"] and nxt["extraDays"] == 4
+
+
+def test_phase_names_shared_by_two_plans_get_the_plan_suffix():
+    a = plan("a", [week(1, "2026-09-14", phase="Base 1"), week(2, "2026-09-21", phase="Build")], event="Winter")
+    b = plan("b", [week(1, "2026-09-28", phase="Base 1")], event="Ironman 70.3")
+    t = build(season(endDate="2026-10-04"), [a, b], TODAY)
+    assert [c["phaseLabel"] for c in t["weeks"]] == ["Base 1 · Winter", "Build", "Base 1 · Ironman 70.3"]
+    assert [x["label"] for x in t["bands"]] == ["Base 1 · Winter", "Build", "Base 1 · Ironman 70.3"]
+
+
+def test_unique_phase_names_keep_the_bare_label():
+    a = plan("a", [week(1, "2026-09-14", phase="Base 1")], event="Winter")
+    assert build(season(), [a], TODAY)["weeks"][0]["phaseLabel"] == "Base 1"
