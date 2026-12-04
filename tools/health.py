@@ -370,3 +370,43 @@ def get_training_readiness(date: str) -> dict:
         'readiness':  readiness,
         'morning':    morning,
     }
+
+
+def get_body_composition(start_date: str, end_date: str) -> dict:
+    """
+    Get weigh-ins / body-composition entries between two dates (inclusive).
+
+    Args:
+        start_date: Start date in YYYY-MM-DD format, or 'today' / 'yesterday'
+        end_date:   End date in YYYY-MM-DD format, or 'today' / 'yesterday'
+    """
+    client = get_client()
+    return client.get_body_composition(
+        resolve_date(start_date), resolve_date(end_date)
+    )
+
+
+def add_body_composition(
+    timestamp: str,
+    weight_kg: float,
+    percent_fat: float | None = None,
+    bmi: float | None = None,
+    percent_hydration: float | None = None,
+    muscle_mass_kg: float | None = None,
+    bone_mass_kg: float | None = None,
+) -> dict:
+    """
+    Add ONE weigh-in at the given ISO timestamp (past timestamps are fine,
+    for backfilling). Only the optional fields that are not None are sent.
+    """
+    # Library parameter names differ: weight, muscle_mass, bone_mass (all kg).
+    kwargs = {
+        'percent_fat': percent_fat,
+        'bmi': bmi,
+        'percent_hydration': percent_hydration,
+        'muscle_mass': muscle_mass_kg,
+        'bone_mass': bone_mass_kg,
+    }
+    kwargs = {k: v for k, v in kwargs.items() if v is not None}
+    client = get_client()
+    return client.add_body_composition(timestamp, weight_kg, **kwargs)
