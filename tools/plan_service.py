@@ -166,12 +166,14 @@ def view_payload(row: dict) -> dict:
         states = workout_states(row)
         return states, db.get_activities_by_ids([s["activity_id"] for s in states.values() if s.get("activity_id")])
 
-    with ThreadPoolExecutor(max_workers=3) as pool:      # independent round trips
+    with ThreadPoolExecutor(max_workers=4) as pool:      # independent round trips
         start_times = pool.submit(plan_calendar.start_times, row["plan"])
         neighbors = pool.submit(adjacent_plans, row)
         carryover = pool.submit(pending_carryover, row)
+        today_at = pool.submit(today_plan, row)
         (states, briefs) = completions()
         start_times, neighbors, carryover = start_times.result(), neighbors.result(), carryover.result()
+        today_at = today_at.result()
     skipped = skipped_map(states)
     activities = {}
     for wid, s in states.items():
@@ -193,7 +195,30 @@ def view_payload(row: dict) -> dict:
         "startTimes": start_times,
         "neighbors": neighbors,
         "carryover": carryover,
+        "todayPlan": today_at,
     }
+
+
+def today_plan(row: dict, today: date | None = None) -> dict | None:
+    """The active or future plan whose weeks hold today, and today's week in
+    it — so the viewer's "This week" button can take you back to the present
+    from any other plan. None when today falls in a gap between plans."""
+    today_iso = (today or local_today()).isoformat()
+    try:
+        candidates = [p for p in db.list_training_plans()   # active first, then future by start
+                      if p["status"] in ("active", "future")
+                      and str(p.get("start_date") or "")[:10] <= today_iso
+                      and (not p.get("end_date") or today_iso <= str(p["end_date"])[:10])]
+        for p in candidates:
+            plan_row = row if p["id"] == row["id"] else db.get_training_plan(p["id"])
+            for w in ((plan_row or {}).get("plan") or {}).get("weeks") or []:
+                start, end = str(w.get("startDate") or "")[:10], str(w.get("endDate") or "")[:10]
+                if start and end and start <= today_iso <= end:
+                    return {"id": p["id"], "status": p["status"], "event": p.get("event") or p["id"],
+                            "week": w.get("weekNumber"), "month": today_iso[:7]}
+    except Exception:
+        logger.exception("Finding the plan that holds today failed")
+    return None
 
 
 def adjacent_plans(row: dict) -> dict:

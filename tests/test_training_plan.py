@@ -15,7 +15,7 @@ from starlette.testclient import TestClient
 
 import db
 from tests.plan_fakes import fake_db, sample_plan  # noqa: F401 — fixture
-from tools import training_plan
+from tools import plan_service, training_plan
 
 TOKEN = {"token": "t0k"}
 
@@ -84,7 +84,7 @@ def test_viewer_embeds_plan_and_server_state(client, fake_db):
                       # The sample plan is in the past, so the rest were missed.
                       "skipped": {"w1-mon-swim": "auto", "w1-tue-strength": "auto",
                                   "w1-thu-bike": "auto", "w2-tue-run": "auto"}, "skipReasons": {},
-                      "neighbors": {}, "carryover": None}
+                      "neighbors": {}, "carryover": None, "todayPlan": None}
     assert 'data-nav="plan" aria-current="page"' in r.text   # the site nav, on Plan
 
 
@@ -321,6 +321,21 @@ def test_viewer_knows_the_plans_before_and_after(client, fake_db):
     assert _embedded(client.get("/training-plan", params=TOKEN).text, "plan-server")["neighbors"] == {}
     assert _embedded(client.get("/training-plan", params={**TOKEN, "plan": "next-block"}).text,
                      "plan-server")["neighbors"] == {}
+
+
+def test_viewer_knows_which_plan_holds_today(client, fake_db):
+    """The "This week" button's way back to the present from another plan (#205)."""
+    _upload(client, sample_plan())
+    _upload(client, _next_block(), activate=False)
+    active = fake_db.get_training_plan("test-block-2026")
+
+    assert plan_service.today_plan(active, today=date(2026, 10, 7)) == {
+        "id": "next-block", "status": "future", "event": "Next Block", "week": 2, "month": "2026-10"}
+    assert plan_service.today_plan(active, today=date(2026, 9, 16))["id"] == "test-block-2026"
+    assert plan_service.today_plan(active, today=date(2026, 12, 4)) is None      # a gap between plans
+    # archived plans can still be pointed back to the present
+    archived = dict(active, status="archived")
+    assert plan_service.today_plan(archived, today=date(2026, 10, 7))["id"] == "next-block"
 
 
 def test_no_plan_page_offers_the_future_plans(client, fake_db):
