@@ -228,7 +228,7 @@ def _run_rows(run: list[dict], goal: dict | None, trend_days: int) -> str:
         sub = f"Record {_t(r['record_seconds'])}" if r["record_seconds"] else "No record yet"
         faster = r["faster_than_record_by"]
         faster_text = (_t(faster) if faster >= 60 else f"{round(faster)} s") if faster else ""
-        chip = (f'<span class="f-tag" style="background:color-mix(in srgb, {GREEN} 15%, transparent);color:{GREEN}">'
+        chip = (f'<span class="f-tag" style="background:color-mix(in srgb, {GREEN} 15%, transparent);color:{GREEN};text-transform:none">'
                 f'{faster_text} faster</span>' if faster else "")
         trend = ""
         if r["change_seconds"]:
