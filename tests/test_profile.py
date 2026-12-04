@@ -29,10 +29,13 @@ def test_get_athlete_profile_weight_is_reasonable():
     assert 30 < profile['weight_kg'] < 200
 
 def test_get_athlete_profile_vo2max_is_reasonable():
-    """VO2max values should be in a plausible range."""
+    """VO2max keys must be present; values may be None (no recent activity) but must be plausible if set."""
     profile = get_athlete_profile()
-    assert 20 < profile['vo2max_running'] < 90
-    assert 20 < profile['vo2max_cycling'] < 90
+    for key in ('vo2max_running', 'vo2max_cycling'):
+        assert key in profile, f"Missing key: {key}"
+        value = profile[key]
+        if value is not None:
+            assert 20 < value < 90, f"{key} out of range: {value}"
 
 def test_get_athlete_profile_lt_pace_is_reasonable():
     """LT pace should be a plausible min/km value."""
