@@ -1972,3 +1972,22 @@ def test_compare_chart_insets_lines_and_labels_axis():
     from tools import dashboard_trends as dt
     assert "PAD" in dt.TRENDS_JS and "tc-yaxis" in dt.TRENDS_JS
     assert "<title>" in dt.TRENDS_JS                           # hover value markup
+
+
+def test_fmt_km_rounding():
+    assert dashboard._fmt_km(6767.67) == "6768 km"
+    assert dashboard._fmt_km(100) == "100 km"
+    assert dashboard._fmt_km(99.96) == "100 km"
+    assert dashboard._fmt_km(67.67) == "67.7 km"
+    assert dashboard._fmt_km(19.2) == "19.2 km"
+    assert dashboard._fmt_km(5.0) == "5 km"
+    assert dashboard._fmt_km(None) == "&mdash;"
+
+
+def test_personal_records_full_date_and_link():
+    html = dashboard._personal_records_row(SAMPLE["personal_records"])
+    assert "Oct 12, 2025" in html and "Jul 1, 2026" in html
+    assert "openActivityModal(99)" in html and "openActivityModal(98)" in html
+    no_id = dashboard._personal_records_row(
+        {"running": [{"label": "x", "value_formatted": "1", "date": "2026-09-22"}]})
+    assert "Sep 22, 2026" in no_id and "openActivityModal" not in no_id

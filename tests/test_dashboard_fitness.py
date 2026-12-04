@@ -140,3 +140,9 @@ def test_predictions_note_missing_inputs():
     assert 'id="rp-tri" checked' in html            # no Garmin predictions yet
     assert "needs CSS or a swim record, FTP" in html
     assert "No Garmin race predictions synced yet." in html
+
+
+def test_run_rows_chip_is_sentence_case():
+    html = df.predictions(_preds(), None)
+    chip = html[html.index("faster</span>") - 120:html.index("faster</span>")]
+    assert "text-transform:none" in chip

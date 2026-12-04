@@ -333,7 +333,7 @@ function icon(name, size) {
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function tint(hex) { const n = parseInt(hex.slice(1),16); return 'rgba(' + ((n>>16)&255) + ',' + ((n>>8)&255) + ',' + (n&255) + ',0.16)'; }
 function fmtDuration(min) { if (!min) return ''; const h = Math.floor(min/60), m = Math.round(min%60);
-  return h && m ? h+'h '+m+'m' : h ? h+'h' : m+'min'; }
+  return h && m ? h+' h '+m+' min' : h ? h+' h' : m+' min'; }
 function zoneColorFromLabel(label) { const m = String(label||'').match(/([1-5])([abc])?/i);
   return m ? (ZONE_COLORS[m[1] + (m[2] ? m[2].toLowerCase() : '')] || null) : null; }
 function parseMMSS(str) { const m = String(str||'').match(/(\d+):(\d+)/); return m ? +m[1]*60 + +m[2] : null; }
@@ -1036,7 +1036,7 @@ function planTab() {
     const nums = st.weeks;
     return '<div class="plan-head-week">' + esc(monthTitle(state.monthKey))
       + (nums.length ? ' <span class="plan-head-sub">· Weeks ' + nums[0] + (nums.length > 1 ? '–' + nums[nums.length - 1] : '') + '</span>' : '') + '</div>'
-      + '<div class="plan-head-planned"><span class="plan-head-scope">This month:</span> <b>' + esc(st.min ? fmtDuration(st.min) : '0min') + '</b> planned · ' + st.n + ' session' + (st.n === 1 ? '' : 's') + ' · ' + st.done + ' done'
+      + '<div class="plan-head-planned"><span class="plan-head-scope">This month:</span> <b>' + esc(st.min ? fmtDuration(st.min) : '0 min') + '</b> planned · ' + st.n + ' session' + (st.n === 1 ? '' : 's') + ' · ' + st.done + ' done'
       + (st.skipped ? ' · <span style="color:var(--color-skip);">' + st.skipped + ' skipped</span>' : '') + '</div>';
   };
   let h = readOnlyBanner() + carryoverBanner() + '<div class="plan-head">'
@@ -1045,7 +1045,7 @@ function planTab() {
       + (month ? monthHeadHtml() : '<div class="plan-head-week">Week ' + n + ' <span class="plan-head-sub">of ' + esc(last) + (range ? ' · ' + esc(range) : '') + '</span></div>')
       + (month ? '' : wk ? '<div class="plan-head-planned">' + (keyTarget
             ? '<b>' + esc(fmtDuration(keyTarget * 60)) + '</b> target · ' + esc(KEY_ONLY_LABEL)
-            : '<b>' + esc(plannedMin ? fmtDuration(plannedMin) : '0min') + '</b> planned'
+            : '<b>' + esc(plannedMin ? fmtDuration(plannedMin) : '0 min') + '</b> planned'
               + ' · ' + weekWorkouts.length + ' session' + (weekWorkouts.length === 1 ? '' : 's')) + '</div>' : '')
     + '</div>'
     + '<div class="plan-head-progress">'
@@ -1204,7 +1204,7 @@ function settingsTab() {
   const info = SETTINGS_CATS.find(c => c[0] === cur) || SETTINGS_CATS[0];
   const list = SETTINGS_CATS.map(c => '<button type="button" class="set-cat' + (c[0] === cur ? ' on' : '') + '" data-act="settings-cat" data-cat="' + c[0] + '"' + (c[0] === cur ? ' aria-current="true"' : '') + '>'
     + '<span class="set-tile">' + icon(c[2], 18) + '</span>'
-    + '<span class="set-cat-text"><span class="set-cat-name">' + esc(c[1]) + '</span><span class="set-cat-sum">' + esc(settingsSummary(c[0])) + '</span></span>'
+    + '<span class="set-cat-text"><span class="set-cat-name">' + esc(c[1]) + '</span><span class="set-cat-sum" title="' + esc(settingsSummary(c[0])) + '">' + esc(settingsSummary(c[0])) + '</span></span>'
     + '<span class="set-caret">' + icon('right', 14) + '</span></button>').join('');
   return '<div class="set-wrap' + (cat ? '' : ' set-root') + '">'
     + '<div class="set-title" style="padding:24px 18px 8px;"><h1 style="font-size:22px; margin:0;">Settings</h1></div>'

@@ -721,14 +721,17 @@ def _num(value, suffix: str = "") -> str:
 
 def _trim(value: float, decimals: int = 2) -> str:
     """Fixed-point formatting with trailing zeros trimmed (19.20 -> 19.2)."""
-    s = f"{value:.{decimals}f}".rstrip("0").rstrip(".")
+    s = f"{value:.{decimals}f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
     return s if s else "0"
 
 
 def _fmt_km(v):
     if v is None:
         return "&mdash;"
-    return f"{_trim(v)} km"
+    # whole km from 100 up, at most one decimal below; never two
+    return f"{_trim(v, 0 if abs(v) >= 100 else 1)} km"
 
 
 def _fmt_dur(minutes):
@@ -780,6 +783,18 @@ def _mon_day_short(iso_date):
         return f"{d.day} {d.strftime('%b')}"
     except ValueError:
         return ""
+
+
+def _full_date(value):
+    """A date-ish string -> 'Aug 13, 2026'; passthrough on parse failure."""
+    if not value:
+        return "&mdash;"
+    text = str(value)[:10]
+    try:
+        d = date.fromisoformat(text)
+        return f"{d.strftime('%b')} {d.day}, {d.year}"
+    except ValueError:
+        return _e(text)
 
 
 def _month_year(value):
@@ -1867,7 +1882,7 @@ def _today_activities_card(acts: list[dict], rest_day: bool) -> str:
           onkeydown="if(event.key==='Enter'||event.key===' '){{event.preventDefault();openActivityModal({aid})}}">
         <i class="ph" style="font-size:18px;color:{tint}">{icon}</i>
         <div style="flex:1;min-width:0">
-          <div style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{_e(act.get("name"))}</div>
+          <div style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="{_e(act.get("name"))}">{_e(act.get("name"))}</div>
           <div style="font-size:11px;color:var(--color-neutral-500)">{_e(facts)}</div>
         </div>
         {_ph("caret-right", 14, "var(--color-neutral-600)")}
@@ -1948,7 +1963,7 @@ def _session_activity_row(act: dict | None) -> str:
           onkeydown="if(event.key==='Enter'||event.key===' '){{event.preventDefault();openActivityModal({int(act['id'])})}}">
         <i class="ph" style="font-size:18px;color:{tint}">{icon}</i>
         <div style="flex:1;min-width:0">
-          <div style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{_e(act.get("name"))}</div>
+          <div style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="{_e(act.get("name"))}">{_e(act.get("name"))}</div>
           <div style="font-size:11px;color:var(--color-neutral-500)">{_e(facts)}</div>
         </div>
       </div>"""
@@ -2271,7 +2286,7 @@ def _goal_card(g: dict) -> str:
         <div class="t-ring" style="display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;box-shadow:inset 0 0 0 4px var(--color-accent)">{ring}</div>
         <div style="flex:1;min-width:0">
           <div class="t-kick" style="color:var(--color-accent-400)">Goal race</div>
-          <div style="font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{_e(g["name"])}</div>
+          <div style="font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="{_e(g["name"])}">{_e(g["name"])}</div>
           <div class="t-sub" style="color:var(--color-neutral-500)">{_e(_dow_mon_day(g["date"]))} · {_e(g["distance_long"])}</div>
         </div>
         <span style="flex:0 0 auto;font-size:10px;padding:3px 9px;border-radius:6px;
@@ -2667,7 +2682,7 @@ def _desk_week(week: dict, token: str | None) -> str:
             sub = " · ".join(p for p in (_fmt_session_dur(s.get("durationMinutes")),
                                          None if s.get("completed") else s.get("startTime")) if p) + status
             inner = (f'<span class="td-sess-bar" style="background:{_plan_color(s.get("sport"))}"></span>'
-                     f'<span style="min-width:0"><span class="td-sess-name">{_e(s.get("name"))}</span>'
+                     f'<span style="min-width:0"><span class="td-sess-name" title="{_e(s.get("name"))}">{_e(s.get("name"))}</span>'
                      f'<span class="td-sess-sub">{_e(sub)}</span></span>')
             faded = " td-faded" if (s.get("completed") or s.get("skipped")) and not d.get("is_today") else ""
             if not s.get("id"):
@@ -3036,6 +3051,7 @@ def _ftp_banner(ftp: dict | None) -> str:
 def _personal_records_row(records: dict) -> str:
     if not records:
         return ""
+    from tools.dashboard_fitness import _open  # same activity-modal link the Fitness records use
     sport_meta = {"running": ("Running", _RUN), "cycling": ("Cycling", _BIKE), "swimming": ("Swimming", _SWIM)}
     count = sum(len(records.get(cat) or []) for cat in sport_meta)
     groups = ""
@@ -3044,10 +3060,10 @@ def _personal_records_row(records: dict) -> str:
         if not items:
             continue
         cards = "".join(
-            f'<div class="card" style="padding:12px;gap:4px;box-shadow:var(--shadow-sm)">'
+            f'<div class="card{" actcard-click" if p.get("activity_id") else ""}" style="padding:12px;gap:4px;box-shadow:var(--shadow-sm)"{_open(p.get("activity_id"))}>'
             f'<div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--color-neutral-500)">{_e(p.get("label"))}</div>'
             f'<div style="font-family:var(--font-heading);font-size:19px;line-height:1.1">{_e(p.get("value_formatted"))}</div>'
-            f'<div style="font-size:10px;color:var(--color-neutral-600)">{_month_year(p.get("date"))}</div></div>'
+            f'<div style="font-size:10px;color:var(--color-neutral-600)">{_full_date(p.get("date"))}</div></div>'
             for p in items
         )
         groups += f"""
@@ -3262,7 +3278,7 @@ def _gear_shoe_card(g: dict) -> str:
       <div style="display:flex;align-items:center;gap:10px">
         <span style="font-size:19px;line-height:1">\U0001F3C3</span>
         <div style="min-width:0">
-          <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{_e(g.get("name"))}</div>
+          <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="{_e(g.get("name"))}">{_e(g.get("name"))}</div>
           <div style="font-size:11px;color:var(--color-neutral-500)">{_e(g.get("model") or "Shoes")}</div>
         </div>
       </div>
