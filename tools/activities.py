@@ -1455,3 +1455,21 @@ def delete_activity(activity_id: int) -> dict:
             raise ValueError(f"No activity found with id {activity_id}.") from e
         raise ValueError(f"Failed to delete activity {activity_id}: {msg}") from e
     return {"activity_id": activity_id, "deleted": True}
+
+
+def rename_activity(activity_id: int, name: str) -> dict:
+    """Rename an activity on Garmin Connect.
+
+    Raises ValueError for a blank name, an unknown activity or a failed rename.
+    """
+    if not name or not name.strip():
+        raise ValueError("name is empty; provide the new activity name.")
+    client = get_client()
+    try:
+        client.set_activity_name(str(activity_id), name)
+    except Exception as e:
+        msg = str(e)
+        if "404" in msg or "not found" in msg.lower():
+            raise ValueError(f"No activity found with id {activity_id}.") from e
+        raise ValueError(f"Failed to rename activity {activity_id}: {msg}") from e
+    return {"activity_id": activity_id, "name": name, "renamed": True}
