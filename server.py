@@ -19,6 +19,7 @@ from tools.activities import (
     download_activity_fit as _download_activity_fit,
     upload_activity_fit as _upload_activity_fit,
     delete_activity as _delete_activity,
+    rename_activity as _rename_activity,
     get_activity_summary,
     get_weekly_summary,
     get_swim_records,
@@ -265,6 +266,19 @@ def delete_activity(activity_id: int) -> dict:
         activity_id: Garmin activity ID (get from recent_activities)
     """
     return _delete_activity(activity_id)
+
+
+@mcp.tool()
+def rename_activity(activity_id: int, name: str) -> dict:
+    """
+    Rename a Garmin activity. Returns activity_id, name and renamed=true.
+    Errors for an unknown activity or a failed rename.
+
+    Args:
+        activity_id: Garmin activity ID (get from recent_activities)
+        name: New activity name
+    """
+    return _rename_activity(activity_id, name)
 
 
 @mcp.tool()
