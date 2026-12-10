@@ -355,79 +355,35 @@ _I_CLOCK = _SVG.format('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')
 _I_NOTE = _SVG.format('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>')
 
 
-def _strength_flow(steps: list[dict]) -> list[tuple[str, object]]:
-    """The strength steps in the order they're done: ("block", exercise) for
-    each run of steps on one exercise (its warm-up and working sets together,
-    with any rest between them), ("rest", step) for a rest between exercises."""
-    flow: list[tuple[str, object]] = []
-    cur, pending = None, []
-
-    def close():
-        nonlocal cur, pending
-        if cur:
-            flow.append(("block", cur))
-        flow.extend(("rest", r) for r in pending)
-        cur, pending = None, []
-
-    for s in steps:
-        if s.get("kind") == "rest":
-            pending.append(s)
-        elif s.get("kind") == "exercise":
-            if cur and cur["exercise"] == s.get("exercise"):
-                cur["items"].extend(("rest", r) for r in pending)
-                pending = []
-            else:
-                close()
-                cur = {"exercise": s.get("exercise"), "items": []}
-            cur["items"].append(("sets", s))
-    close()
-    return flow
-
-
-def _load_at(step: dict, i: int):
-    """(weight, unit) of set ``i``, or None for bodyweight."""
-    for key, unit in (("setWeightsKg", "kg"), ("setWeightsLb", "lb")):
-        if step.get(key):
-            return step[key][i], unit
-    for key, unit in (("weightKg", "kg"), ("weightLb", "lb")):
-        if step.get(key) is not None:
-            return step[key], unit
-    return None
-
-
-def _load_text(load) -> str:
-    return f"{plan_doc._tidy(load[0], 1)} {load[1]}" if load else "Bodyweight"
-
-
-def _load_range(steps: list[dict]) -> str:
-    """The exercise's load in one phrase: 115 lb, 135 – 155 lb, Bodyweight."""
-    loads = [l for s in steps for i in range(s.get("sets", 1)) if (l := _load_at(s, i))]
-    if not loads:
-        return "Bodyweight"
-    out = []
-    for unit in dict.fromkeys(u for _, u in loads):
-        vals = [v for v, u in loads if u == unit]
-        lo, hi = min(vals), max(vals)
-        out.append(f"{plan_doc._tidy(lo, 1)} – {plan_doc._tidy(hi, 1)} {unit}" if lo != hi
-                   else f"{plan_doc._tidy(lo, 1)} {unit}")
-    return " · ".join(out)
-
-
-def _rest_divider(step: dict) -> str:
-    """A rest step: timed, or until the lap button when it has no duration."""
+def _rest_divider(step: dict, index: int | None = None) -> str:
+    """A rest step: timed, or until the lap button when it has no duration.
+    In the editor's preview (``index`` given) its time can be edited in place."""
     note = f'<span class="wd-rest-note">{_e(step["note"])}</span>' if step.get("note") else ""
+    def val(text):
+        if index is None:
+            return text
+        return f'<span class="wd-qv" data-qe="restStep" data-qe-i="{index}">{text}</span>'
     if step.get("durationS"):
-        return (f'<div class="wd-rest">{_I_CLOCK}<span>Rest {_clock(step["durationS"])}</span>{note}</div>')
-    return f'<div class="wd-rest lap">{_I_FLAG}<span>Rest until lap</span>{note}</div>'
+        return f'<div class="wd-rest">{_I_CLOCK}<span>Rest {val(_clock(step["durationS"]))}</span>{note}</div>'
+    return f'<div class="wd-rest lap">{_I_FLAG}<span>Rest {val("until lap")}</span>{note}</div>'
 
 
-def _set_row(label: str, warm: bool, step: dict, i: int) -> str:
+def _qv(edit: bool, what: str, index: int, text: str, cls: str, extra: str = "") -> str:
+    """A value in a set row; in the editor's preview it can be edited in place
+    (data-qe names what it edits, data-qe-i the step it belongs to)."""
+    if not edit:
+        return f'<span class="{cls}">{_e(text)}</span>'
+    return f'<span class="{cls} wd-qv" data-qe="{what}" data-qe-i="{index}"{extra}>{_e(text)}</span>'
+
+
+def _set_row(label: str, item: dict, i: int, edit: bool = False) -> str:
+    step, idx = item["step"], item["index"]
     if step.get("reps"):
-        amount = f'{step["reps"]} reps'
+        amount, what = f'{step["reps"]} reps', "reps"
     elif step.get("durationS"):
-        amount = f'{_clock(step["durationS"])} hold'
+        amount, what = f'{_clock(step["durationS"])} hold', "hold"
     else:
-        amount = "—"
+        amount, what = "—", "reps"
     rest, rest_s = step.get("restS"), ""
     if rest is None:                      # no rest given: Garmin waits for the lap button
         rest, rest_s = "rest · lap", " lap"
@@ -435,86 +391,84 @@ def _set_row(label: str, warm: bool, step: dict, i: int) -> str:
         rest = f"rest {_clock(rest)}"
     else:
         rest = ""
-    return (f'<div class="wd-srow{" warm" if warm else ""}"><span class="wd-sl">{_e(label)}</span>'
-            f'<span class="wd-sr">{_e(amount)}</span><span class="wd-sw">{_e(_load_text(_load_at(step, i)))}</span>'
-            f'<span class="wd-sx{rest_s}">{_e(rest)}</span></div>')
+    load = workout_steps.set_loads(step)[i]
+    load = f"{plan_doc._tidy(load[0], 1)} {load[1]}" if load else "Bodyweight"
+    return (f'<div class="wd-srow{" warm" if item["warmup"] else ""}"><span class="wd-sl">{_e(label)}</span>'
+            + _qv(edit, what, idx, amount, "wd-sr")
+            + _qv(edit, "load", idx, load, "wd-sw", f' data-qe-set="{i}"')
+            + (_qv(edit, "rest", idx, rest or "no rest", f"wd-sx{rest_s}") if edit else f'<span class="wd-sx{rest_s}">{_e(rest)}</span>')
+            + '</div>')
 
 
-def _exercise_block(n: int, block: dict) -> str:
-    sets = [s for kind, s in block["items"] if kind == "sets"]
-    has_warm = any(s.get("warmup") for s in sets)
-    work = [s for s in sets if not s.get("warmup")]
-    n_work = sum(s.get("sets", 1) for s in work)
-    n_warm = sum(s.get("sets", 1) for s in sets if s.get("warmup"))
-    name = str(block["exercise"] or "").replace("_", " ").title()
-    meta = f'{n_work} working set{"" if n_work == 1 else "s"}' + (f" · {n_warm} warm-up" if n_warm else "")
+_I_COPY = _SVG.format('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>')
+_I_TRASH = _SVG.format('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>')
+
+
+def _exercise_block(block: dict, edit: bool = False) -> str:
+    sets = [x for x in block["items"] if x["kind"] == "sets"]
+    has_warm = any(x["warmup"] for x in sets)
+    n_work, n_warm = block["work_sets"], block["warm_sets"]
+    meta = workout_steps.plural(n_work, "working set") + (f" · {n_warm} warm-up" if n_warm else "")
     body, w, k, last = "", 0, 0, None
-    for kind, s in block["items"]:
-        if kind == "rest":
-            body += _rest_divider(s)
+    for x in block["items"]:
+        if x["kind"] == "rest":
+            body += _rest_divider(x["step"], x["index"] if edit else None)
             continue
-        warm = bool(s.get("warmup"))
-        if has_warm and warm != last:
-            body += f'<div class="wd-cap">{"Warm-up" if warm else "Working sets"}</div>'
+        warm = x["warmup"]
+        cap = "Warm-up" if warm else "Working sets"
+        if edit:      # every set group says how many sets it has, to edit in place
+            body += (f'<div class="wd-cap"><span>{cap}</span>'
+                     f'{_qv(True, "sets", x["index"], workout_steps.plural(x["sets"], "set"), "wd-capn")}</div>')
+        elif has_warm and warm != last:
+            body += f'<div class="wd-cap">{cap}</div>'
         last = warm
-        for i in range(s.get("sets", 1)):
+        for i in range(x["sets"]):
             if warm:
                 w += 1
             else:
                 k += 1
-            body += _set_row(f"W{w}" if warm else str(k), warm, s, i)
-        if s.get("note"):
-            body += f'<div class="wd-cue">{_I_NOTE}<span>{_e(s["note"])}</span></div>'
-    return (f'<div class="wd-ex"><div class="wd-ex-top"><span class="wd-ex-num">{n}</span>'
+            body += _set_row(f"W{w}" if warm else str(k), x, i, edit)
+        if x["cue"]:
+            body += f'<div class="wd-cue">{_I_NOTE}<span>{_e(x["cue"])}</span></div>'
+    name = block["name"]
+    tools = ""
+    if edit:
+        tools = (f'<span class="wd-extools">'
+                 f'<button type="button" class="wd-exbtn" data-qe-act="dup" aria-label="Duplicate {_e(name)}" title="Duplicate">{_I_COPY}</button>'
+                 f'<button type="button" class="wd-exbtn" data-qe-act="del" aria-label="Delete {_e(name)}" title="Delete">{_I_TRASH}</button></span>')
+    group = f' data-qe-group="{",".join(str(i) for i in block["indexes"])}"' if edit else ""
+    return (f'<div class="wd-ex" data-wd-ex="{block["n"]}"{group}><div class="wd-ex-top"><span class="wd-ex-num">{block["n"]}</span>'
             f'<div class="wd-ex-id"><div class="wd-ex-n">{_e(name)}</div><div class="wd-muted wd-small">{_e(meta)}</div></div>'
-            f'<span class="wd-ex-l">{_e(_load_range(work or sets))}</span></div>{body}</div>')
+            f'<span class="wd-ex-l">{_e(block["load"])}</span>{tools}</div>{body}</div>')
 
 
 def _strength_glance(blocks: list[dict]) -> str:
     """The whole session on one line: per exercise, a dot per set in order
     (hollow = warm-up, filled = working)."""
     cells = ""
-    for n, b in enumerate(blocks, 1):
-        dots, nw, nk = "", 0, 0
-        for kind, s in b["items"]:
-            if kind != "sets":
-                continue
-            warm = bool(s.get("warmup"))
-            dots += f'<i class="wd-dot{" warm" if warm else ""}"></i>' * s.get("sets", 1)
-            nw, nk = (nw + s.get("sets", 1), nk) if warm else (nw, nk + s.get("sets", 1))
-        label = f"{nk} working set{'' if nk == 1 else 's'}" + (f", {nw} warm-up" if nw else "")
-        name = str(b["exercise"] or "").replace("_", " ").title()
+    for b in blocks:
+        dots = "".join(f'<i class="wd-dot{" warm" if x["warmup"] else ""}"></i>' * x["sets"]
+                       for x in b["items"] if x["kind"] == "sets")
+        label = workout_steps.plural(b["work_sets"], "working set") + (f", {b['warm_sets']} warm-up" if b["warm_sets"] else "")
         cells += (f'<div class="wd-gl"><span class="wd-dots" role="img" aria-label="{_e(label)}">{dots}</span>'
-                  f'<span class="wd-gl-n"><b>{n}</b> {_e(name)}</span></div>')
+                  f'<span class="wd-gl-n"><b>{b["n"]}</b> {_e(b["name"])}</span></div>')
     return f'<div class="wd-glance">{cells}</div>'
 
 
-def _strength(steps: list[dict]) -> str:
-    """Exercises in the order they're done. Each exercise is one block with its
-    warm-up and working sets together, a row per set (reps, load, rest after it);
-    a rest step shows where it falls — timed, or "until lap" when it has no
-    duration — and a rest between exercises sits between their blocks."""
-    flow = _strength_flow(steps)
-    blocks = [b for kind, b in flow if kind == "block"]
-    n_work = n_warm = 0
-    for b in blocks:
-        for kind, s in b["items"]:
-            if kind == "sets":
-                if s.get("warmup"):
-                    n_warm += s.get("sets", 1)
-                else:
-                    n_work += s.get("sets", 1)
-    out, n = "", 0
-    for kind, item in flow:
-        if kind == "block":
-            n += 1
-            out += _exercise_block(n, item)
-        else:
-            out += _rest_divider(item)
-    summary = (f'{len(blocks)} exercise{"" if len(blocks) == 1 else "s"} · {n_work} working set{"" if n_work == 1 else "s"}'
-               + (f" · {n_warm} warm-up" if n_warm else ""))
+def _strength(steps: list[dict], edit: bool = False) -> str:
+    """Exercises in the order they're done (workout_steps.strength_flow). Each
+    exercise is one block with its warm-up and working sets together, a row per
+    set (reps, load, rest after it); a rest step shows where it falls — timed,
+    or "until lap" when it has no duration — and a rest between exercises sits
+    between their blocks. Loads come from the data; a note shows only as a cue
+    (workout_steps.strength_cue). ``edit``: the editor's preview, whose values
+    carry data-qe hooks back to the steps they came from."""
+    model = workout_steps.strength_model(steps)
+    out = "".join(_exercise_block(item, edit) if item["kind"] == "block"
+                  else _rest_divider(item["step"], item["index"] if edit else None) for item in model["flow"])
+    blocks = model["blocks"]
     return (f'<section class="wd-card wd-strength" aria-label="Exercises"><div class="wd-cardhead"><h3 class="wd-h">Exercises</h3>'
-            f'<span class="wd-muted">{summary}</span></div>'
+            f'<span class="wd-muted">{_e(model["summary"])}</span></div>'
             f'{_strength_glance(blocks) if len(blocks) > 1 else ""}{out}</section>')
 
 
@@ -872,7 +826,8 @@ def preview(plan: dict, sport: str | None, steps) -> dict:
     if not cleaned:
         return {"html": "", "totalMinutes": None, "count": 0}
     if sport == "strength":
-        return {"html": _strength(cleaned), "totalMinutes": None, "count": len(cleaned)}
+        return {"html": _strength(cleaned, edit=True), "totalMinutes": None, "count": len(cleaned),
+                "text": workout_steps.strength_text(cleaned)}
     resolved = workout_steps.resolve(plan, sport, cleaned)
     return {"html": _structure(resolved, sport, plan), "totalMinutes": round(resolved["total_s"] / 60),
             "estimated": bool(resolved.get("estimated")), "count": len(resolved["bars"])}
@@ -1056,12 +1011,15 @@ html[data-theme=light] .wd-skipind, html[data-theme=light] .wd-skipchip { color:
 .wd-ex-id { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .wd-ex-n { font-size:16px; font-weight:500; }
 .wd-ex-l { font-size:15px; font-weight:500; color:var(--color-accent-300); white-space:nowrap; }
-.wd-cap { padding:6px 0 4px; border-top:1px solid var(--wd-line); font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--color-neutral-500); }
+.wd-cap { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0 4px; border-top:1px solid var(--wd-line); font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--color-neutral-500); }
+.wd-capn { letter-spacing:0; text-transform:none; font-size:12px; font-variant-numeric:tabular-nums; }
+.wd-ex.wd-hl { box-shadow:0 0 0 2px var(--color-accent); }
+.wd-extools { display:none; }
 .wd-srow { display:grid; grid-template-columns:44px minmax(0, 1fr) minmax(0, 1fr) 90px; align-items:center; gap:12px; min-height:40px; border-top:1px solid var(--wd-line); }
 .wd-ex-top + .wd-srow, .wd-cap + .wd-srow, .wd-rest + .wd-srow { border-top:0; }
 .wd-sl { width:32px; height:26px; box-sizing:border-box; border-radius:6px; display:grid; place-items:center; font-size:13px; font-weight:600;
   background:color-mix(in srgb, var(--color-accent) 24%, var(--color-surface)); color:var(--color-accent-200); }
-.wd-sr, .wd-sw { font-size:15px; font-weight:500; }
+.wd-sr, .wd-sw { font-size:15px; font-weight:500; font-variant-numeric:tabular-nums; }
 .wd-sx { font-size:12px; color:var(--color-neutral-500); text-align:right; }
 .wd-sx.lap { color:var(--color-accent-400); }
 .wd-srow.warm { min-height:36px; }
@@ -1332,6 +1290,10 @@ WD_JS = SHEET_DRAG_JS + r"""
       var scroller = panel.querySelector(desktop.matches ? '.wd-body' : '.wd');
       if (scroller) scroller.scrollTop = top;
       if (!keepScroll) { var c = panel.querySelector('[data-wd-close]'); if (c) c.focus({ preventScroll: true }); }
+      // Opened from one of Today's strength exercises: bring it into view, marked.
+      var ex = !keepScroll && opts.exercise ? panel.querySelector('[data-wd-ex="' + String(opts.exercise).replace(/\D/g, '') + '"]') : null;
+      opts.exercise = null;
+      if (ex) { ex.classList.add('wd-hl'); ex.scrollIntoView({ block: 'center' }); }
     }).catch(function (err) {
       if (seq !== loadSeq) return;
       if (!current && opts.fallback && opts.fallback(id)) { close(); return; }

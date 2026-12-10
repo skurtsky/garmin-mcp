@@ -38,7 +38,9 @@ Strength has no graph; its steps are exercises::
      {"kind": "rest", "durationS": 120}]
 
 (``reps`` or ``durationS``; ``weightKg``/``weightLb`` or a per-set
-``setWeightsKg``/``setWeightsLb``; ``warmup: true`` marks warm-up sets.)
+``setWeightsKg``/``setWeightsLb``; ``warmup: true`` marks warm-up sets;
+``block``, an optional id, keeps a duplicated exercise its own block — see
+:func:`strength_flow`. Garmin never sees it.)
 
 This module is pure: :func:`clean_steps` validates (raising ``PlanError``),
 :func:`resolve` turns steps into what Today shows, and :func:`to_garmin`
@@ -72,7 +74,8 @@ RAMPS = ("build", "recover")
 _REPEAT_KEYS = {"kind", "count", "steps", "note", "skipLastRest"}
 _REST_KINDS = ("recovery", "rest")
 _EXERCISE_KEYS = {"kind", "exercise", "sets", "reps", "durationS", "weightKg", "weightLb",
-                  "setWeightsKg", "setWeightsLb", "restS", "warmup", "note"}
+                  "setWeightsKg", "setWeightsLb", "restS", "warmup", "note", "block"}
+_BLOCK_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _STRENGTH_REST_KEYS = {"kind", "durationS", "note"}
 
 
@@ -237,6 +240,10 @@ def _clean_strength_step(step, where: str) -> dict:
         out["restS"] = _number(step["restS"], f"{where}.restS", low=0, high=3600)
     if step.get("warmup"):
         out["warmup"] = True
+    if step.get("block") is not None:
+        if not isinstance(step["block"], str) or not _BLOCK_ID.fullmatch(step["block"]):
+            raise PlanError(f"{where}.block must be 1–32 letters, digits, - or _.")
+        out["block"] = step["block"]
     if step.get("note"):
         out["note"] = str(step["note"])
     return out
@@ -565,13 +572,17 @@ def resolve(plan: dict, sport: str, steps: list[dict] | None) -> dict | None:
     Run/bike/swim: {"graph": True, "bars": [...] (repeats expanded, each with
     seconds, intensity, colour and its text), "groups": [...] (the step list,
     repeats kept together, each pointing at its first bar), "total_s"}.
-    Strength: {"graph": False, "groups": [...]} — exercises only.
+    Strength: {"graph": False, **strength_model(steps)} — exercises grouped
+    as the detail view and Today show them (see :func:`strength_flow`).
     """
     if not steps:
         return None
     t = plan_doc.effective_thresholds(plan)
     if sport == "strength":
-        return {"graph": False, "groups": [_strength_line(s) for s in steps]}
+        try:
+            return {"graph": False, **strength_model(steps)}
+        except (KeyError, TypeError, ValueError, IndexError):
+            return None   # steps stored in a shape this version doesn't know
     if sport not in ENDURANCE:
         return None
     bars, groups = [], []
@@ -612,26 +623,208 @@ def resolve(plan: dict, sport: str, steps: list[dict] | None) -> dict | None:
             "estimated": any(b["estimated"] for b in bars)}
 
 
-def _strength_line(step: dict) -> dict:
-    if step.get("kind") == "rest":
-        return {"kind": "rest", "label": "Rest", "amount": _fmt_dur(step["durationS"]) if step.get("durationS") else "",
-                "detail": "", "note": step.get("note") or ""}
-    name = str(step.get("exercise") or "").replace("_", " ").title()
-    sets = step.get("sets", 1)
-    each = f"{step['reps']} reps" if step.get("reps") else _fmt_dur(step["durationS"]) if step.get("durationS") else ""
-    load = ""
-    if step.get("setWeightsKg") or step.get("setWeightsLb"):
-        unit = "kg" if step.get("setWeightsKg") else "lb"
-        load = " – ".join(str(plan_doc._tidy(w, 1)) for w in step.get(f"setWeights{unit.capitalize()}")) + f" {unit}"
-    elif step.get("weightKg") is not None:
-        load = f"{plan_doc._tidy(step['weightKg'], 1)} kg"
-    elif step.get("weightLb") is not None:
-        load = f"{plan_doc._tidy(step['weightLb'], 1)} lb"
-    detail = " · ".join(p for p in (f"{sets} × {each}" if each else f"{sets} sets", load,
-                                    f"rest {_fmt_dur(step['restS'])}" if step.get("restS") else "") if p)
-    return {"kind": "warmup" if step.get("warmup") else "exercise", "label": name,
-            "amount": "Warm-up" if step.get("warmup") else "", "detail": detail, "note": step.get("note") or ""}
+# ── STRENGTH: one grouped model for the detail view, the editor preview, Today,
+# the text version and Garmin ─────────────────────────────────────────────────
 
+def exercise_name(code) -> str:
+    """BARBELL_BACK_SQUAT → Barbell Back Squat."""
+    return str(code or "").replace("_", " ").title()
+
+
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def set_loads(step: dict) -> list:
+    """Each set's (weight, unit), or None for a set without a load (bodyweight)."""
+    n = int(step.get("sets") or 1)
+    for key, unit in (("setWeightsKg", "kg"), ("setWeightsLb", "lb")):
+        wave = step.get(key)
+        if wave:
+            return [(wave[min(i, len(wave) - 1)], unit) for i in range(n)]
+    for key, unit in (("weightKg", "kg"), ("weightLb", "lb")):
+        if step.get(key) is not None:
+            return [(step[key], unit)] * n
+    return [None] * n
+
+
+def has_load(step: dict) -> bool:
+    return any(set_loads(step))
+
+
+def load_text(step: dict) -> str:
+    """A set group's load: "120 lb" when every set is the same (a per-set list
+    of equal loads included), "105 / 110 / 115 lb" set by set, "" without one."""
+    loads = [x for x in set_loads(step) if x]
+    if not loads:
+        return ""
+    unit = loads[0][1]
+    vals = [plan_doc._tidy(v, 1) for v, _ in loads]
+    if len(set(vals)) == 1:
+        return f"{vals[0]} {unit}"
+    return " / ".join(str(v) for v in vals) + f" {unit}"
+
+
+def load_range(steps: list[dict]) -> str:
+    """An exercise's load in one phrase: 115 lb, 135 – 155 lb, Bodyweight."""
+    loads = [x for s in steps for x in set_loads(s) if x]
+    if not loads:
+        return "Bodyweight"
+    out = []
+    for unit in dict.fromkeys(u for _, u in loads):
+        vals = [v for v, u in loads if u == unit]
+        lo, hi = min(vals), max(vals)
+        out.append(f"{plan_doc._tidy(lo, 1)} – {plan_doc._tidy(hi, 1)} {unit}" if lo != hi
+                   else f"{plan_doc._tidy(lo, 1)} {unit}")
+    return " · ".join(out)
+
+
+# A note (or a piece of one) that only restates loads: "105 / 110 / 115 lb",
+# "Bar, 65, 90", "120 lb", "@ 135–155 lb", "Loads: 60-65-70 kg".
+_LOAD_WORD = r"(?:empty\s+bar|bar|bw|bodyweight|\d+(?:\.\d+)?)"
+_LOAD_UNIT = r"(?:kgs?|lbs?|#)"
+_LOAD_ONLY = re.compile(
+    rf"^\s*(?:(?:loads?|weights?|wave)\s*:?\s*)?(?:@\s*)?{_LOAD_WORD}\s*{_LOAD_UNIT}?"
+    rf"(?:\s*(?:/|,|–|—|-|→|->|to|then|&|and)\s*(?:@\s*)?{_LOAD_WORD}\s*{_LOAD_UNIT}?)*\s*$", re.I)
+# Where a note's pieces part: ; . — | · new lines, and a spaced dash.
+_NOTE_SPLIT = re.compile(r"(\s*(?:;|\.(?=\s|$)|—|\s[–-]\s|\||·|\n)\s*)")
+
+
+def is_load_only(text: str) -> bool:
+    return bool(_LOAD_ONLY.match(text or "")) and bool(re.search(r"\d|bar", text or "", re.I))
+
+
+def strength_cue(step: dict) -> str:
+    """A set group's note as a coaching cue: any part of it that only restates
+    the loads is dropped when the step carries them as data (the loads are
+    shown from the data, so the note can't go stale or repeat them). What's
+    left — "2 reps in reserve", "Slow and controlled" — is kept as written."""
+    note = str(step.get("note") or "").strip()
+    if not note or not has_load(step):
+        return note
+    if is_load_only(note):
+        return ""
+    text = re.sub(r"\s*\(([^()]*)\)", lambda m: "" if is_load_only(m.group(1)) else m.group(0), note)
+    parts = _NOTE_SPLIT.split(text)
+    segs, seps = parts[0::2], [""] + parts[1::2]
+    kept = [(sep, seg) for sep, seg in zip(seps, segs) if seg.strip() and not is_load_only(seg)]
+    if len(kept) == len([x for x in segs if x.strip()]) and text == note:
+        return note
+    out = "".join((sep if i else "") + seg for i, (sep, seg) in enumerate(kept))
+    return out.strip().lstrip(".;,–—-·| ").rstrip(";,–—-·| ").strip()
+
+
+def _each(step: dict) -> str:
+    if step.get("reps"):
+        return str(step["reps"])
+    if step.get("durationS"):
+        return f"{_fmt_dur(step['durationS'])} hold"
+    return ""
+
+
+def _set_item(i: int, s: dict) -> dict:
+    n = int(s.get("sets") or 1)
+    each = _each(s)
+    return {"kind": "sets", "index": i, "step": s, "warmup": bool(s.get("warmup")), "sets": n,
+            "amount": f"{n} × {each}" if each else plural(n, "set"), "load": load_text(s),
+            "rest": s.get("restS"), "cue": strength_cue(s)}
+
+
+def strength_flow(steps: list[dict]) -> list[dict]:
+    """The strength steps in the order they're done. Each run of steps on one
+    exercise — its warm-up and working sets, with any rest between them — is
+    one ``{"kind": "block"}``; a rest between exercises (a transition rest)
+    stays its own ``{"kind": "rest"}``. Every item keeps ``index``, its
+    position in ``steps``, and a block lists all of its steps' ``indexes``, so
+    an editor can map what's shown back to the steps it came from.
+
+    Steps may carry a ``block`` id. Two steps on the same exercise with
+    different ids are different blocks (a duplicated exercise stays its own
+    block, rest or no rest between them); a step without an id joins its
+    neighbour as before, so plans written without ids group as they always
+    have."""
+    flow: list[dict] = []
+    cur, pending = None, []
+
+    def close():
+        nonlocal cur, pending
+        if cur:
+            flow.append(cur)
+        flow.extend({"kind": "rest", "index": i, "step": r} for i, r in pending)
+        cur, pending = None, []
+
+    for i, s in enumerate(steps):
+        if s.get("kind") == "rest":
+            pending.append((i, s))
+        elif s.get("kind") == "exercise":
+            gid = s.get("block")
+            if cur and cur["exercise"] == s.get("exercise") and not (gid and cur["group"] and gid != cur["group"]):
+                cur["items"].extend({"kind": "rest", "index": j, "step": r} for j, r in pending)
+                pending = []
+                cur["group"] = cur["group"] or gid
+            else:
+                close()
+                cur = {"kind": "block", "exercise": s.get("exercise"), "name": exercise_name(s.get("exercise")),
+                       "group": gid, "items": []}
+            cur["items"].append(_set_item(i, s))
+    close()
+    n = 0
+    for b in flow:
+        if b["kind"] != "block":
+            continue
+        n += 1
+        sets = [x for x in b["items"] if x["kind"] == "sets"]
+        work = [x["step"] for x in sets if not x["warmup"]]
+        b.update(n=n, indexes=[x["index"] for x in b["items"]],
+                 warm_sets=sum(x["sets"] for x in sets if x["warmup"]),
+                 work_sets=sum(x["sets"] for x in sets if not x["warmup"]),
+                 load=load_range(work or [x["step"] for x in sets]))
+    return flow
+
+
+def strength_summary(blocks: list[dict]) -> str:
+    """6 exercises · 18 working sets · 7 warm-up sets."""
+    work = sum(b["work_sets"] for b in blocks)
+    warm = sum(b["warm_sets"] for b in blocks)
+    return " · ".join(p for p in (plural(len(blocks), "exercise"), plural(work, "working set"),
+                                  plural(warm, "warm-up set") if warm else "") if p)
+
+
+def strength_model(steps: list[dict]) -> dict:
+    flow = strength_flow(steps)
+    blocks = [b for b in flow if b["kind"] == "block"]
+    return {"flow": flow, "blocks": blocks, "summary": strength_summary(blocks)}
+
+
+def _rest_words(step: dict, capital: bool) -> str:
+    word = "Rest" if capital else "rest"
+    text = f"{word} {_fmt_dur(step['durationS'])}" if step.get("durationS") else f"{word} until lap"
+    return text + (f" ({step['note']})" if step.get("note") else "")
+
+
+def strength_text(steps: list[dict] | None) -> str:
+    """The canonical text version of strength steps (a workout's
+    ``humanReadable``, read in the calendar and the PDF): a line per exercise,
+    its set groups in order, and a line per rest between exercises."""
+    if not steps:
+        return ""
+    lines = []
+    for b in strength_flow(steps):
+        if b["kind"] == "rest":
+            lines.append(_rest_words(b["step"], True))
+            continue
+        parts = []
+        for x in b["items"]:
+            if x["kind"] == "rest":
+                parts.append(_rest_words(x["step"], False))
+                continue
+            part = ("Warm-up " if x["warmup"] else "") + x["amount"]
+            part += f" @ {x['load']}" if x["load"] else ""
+            part += f", rest {_fmt_dur(x['rest'])}" if x["rest"] else ""
+            part += f" ({x['cue']})" if x["cue"] else ""
+            parts.append(part)
+        lines.append(f"{b['n']}. {b['name']} — " + "; ".join(parts))
+    return "\n".join(lines)
 
 # ── GARMIN ────────────────────────────────────────────────────────────────────
 
@@ -762,9 +955,19 @@ def _garmin_strength(step: dict) -> dict:
         return out
     out = {"type": "warmup" if step.get("warmup") else "repeat", "sets": step.get("sets", 1),
            "exercise_name": step["exercise"]}
-    for src, dst in (("reps", "reps"), ("durationS", "duration_s"), ("weightKg", "weight_kg"),
-                     ("weightLb", "weight_lb"), ("setWeightsKg", "set_weights"),
-                     ("setWeightsLb", "set_weights_lb"), ("restS", "rest_duration_s"), ("note", "description")):
+    for src, dst in (("reps", "reps"), ("durationS", "duration_s"), ("restS", "rest_duration_s")):
         if step.get(src) is not None:
             out[dst] = step[src]
+    loads = [x for x in set_loads(step) if x]
+    varies = len({v for v, _ in loads}) > 1
+    if loads and varies:
+        out["set_weights" if loads[0][1] == "kg" else "set_weights_lb"] = [v for v, _ in loads]
+    elif loads:   # one load, or a per-set list of equal ones
+        out["weight_kg" if loads[0][1] == "kg" else "weight_lb"] = loads[0][0]
+    # A Garmin repeat carries one weight, so the watch reads a per-set wave
+    # from the description: written from the loads themselves, then the cue
+    # (a note that only restated the loads is not repeated).
+    description = " · ".join(p for p in (load_text(step) if varies else "", strength_cue(step)) if p)
+    if description:
+        out["description"] = description
     return out

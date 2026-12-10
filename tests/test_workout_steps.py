@@ -110,12 +110,13 @@ def test_resolve_swim_estimates_time_from_css():
     assert r["estimated"] and r["bars"][-1]["extras"] == "Pull · pull buoy"
 
 
-def test_resolve_strength_is_a_list_not_a_graph():
+def test_resolve_strength_is_grouped_exercises_not_a_graph():
     r = workout_steps.resolve(PLAN, "strength", workout_steps.clean_steps("strength", STRENGTH))
-    assert r["graph"] is False
-    assert r["groups"][0]["label"] == "Barbell Back Squat"
-    assert r["groups"][0]["detail"] == "3 × 8 reps · 60 kg · rest 1:30"
-    assert r["groups"][1]["amount"] == "2:00"
+    assert r["graph"] is False and r["summary"] == "1 exercise · 3 working sets"
+    squat = r["blocks"][0]
+    assert squat["name"] == "Barbell Back Squat" and squat["indexes"] == [0]
+    assert squat["items"][0]["amount"] == "3 × 8" and squat["items"][0]["load"] == "60 kg" and squat["items"][0]["rest"] == 90
+    assert r["flow"][1] == {"kind": "rest", "index": 1, "step": {"kind": "rest", "durationS": 120}}
 
 
 def test_resolve_without_thresholds_still_draws():
@@ -385,7 +386,7 @@ def test_hero_send_button_states():
 def test_hero_lists_strength_without_a_graph_and_falls_back_to_text():
     strength = workout_steps.resolve(PLAN, "strength", workout_steps.clean_steps("strength", STRENGTH))
     html = _hero(sport="strength", steps=strength)
-    assert "wg-bar" not in html and "Barbell Back Squat" in html and ">Exercises<" in html
+    assert "wg-bar" not in html and "Barbell Back Squat" in html and "1 exercise · 3 working sets" in html
     text = _hero(steps=None, details="WU 15 min")
     assert "wg-bar" not in text and 'class="td-steps">WU 15 min' in text
 

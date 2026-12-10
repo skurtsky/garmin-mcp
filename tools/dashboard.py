@@ -27,6 +27,7 @@ import html
 import json
 import logging
 import os
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1467,6 +1468,46 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
 .td-send-msg:empty { display:none; }
 .td-send-msg.err { color:var(--color-danger); }
 
+/* ── Today: a strength session as compact exercise blocks (_desk_strength_hero, _ts_mobile) ── */
+.ts-top { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 24px; }
+.ts-id { flex:1 1 320px; min-width:0; }
+.ts-intent { margin:6px 0 0; font-size:14px; color:var(--color-neutral-300); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-actions { flex:0 0 auto; margin-top:0; }
+.ts-body { display:flex; flex-direction:column; gap:10px; container-type:inline-size; }
+.ts-summary { font-size:13px; color:var(--color-neutral-400); font-variant-numeric:tabular-nums; }
+.ts-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.ts-more { display:contents; }
+.ts-more[hidden], .ts-list[hidden] { display:none; }
+.ts-all { grid-column:1 / -1; justify-self:start; min-height:44px; padding:8px 16px; }
+.ts-ex { display:flex; flex-direction:column; gap:3px; width:100%; min-width:0; padding:12px 14px; border:0; border-radius:10px;
+  background:var(--color-inset); color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.ts-ex:hover { box-shadow:0 0 0 1px var(--color-accent-700); }
+.ts-ex:focus-visible, .ts-toggle:focus-visible, .ts-all:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+.ts-head { display:flex; align-items:center; gap:10px; min-width:0; margin-bottom:3px; }
+.ts-n { flex:0 0 auto; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:600;
+  background:color-mix(in srgb, var(--color-accent) 18%, transparent); color:var(--color-accent-300); }
+.ts-name { min-width:0; font-size:14px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-row { display:grid; grid-template-columns:62px 96px minmax(0,1fr) auto; gap:10px; align-items:baseline; padding-left:34px;
+  font-size:13px; font-variant-numeric:tabular-nums; }
+.ts-row.warm { color:var(--color-neutral-400); }
+.ts-k { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-500); }
+.ts-a, .ts-r { white-space:nowrap; }
+.ts-l { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-r { font-size:12px; color:var(--color-neutral-500); }
+.ts-ir, .ts-cue { padding-left:34px; font-size:12px; color:var(--color-neutral-500); }
+.ts-cue { color:var(--color-neutral-300); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-mob { display:flex; flex-direction:column; gap:8px; }
+.ts-toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; padding:0 12px; border:0;
+  border-radius:8px; background:var(--color-inset); color:inherit; font:inherit; font-size:13px; text-align:left; cursor:pointer;
+  font-variant-numeric:tabular-nums; }
+.ts-caret { display:grid; transition:transform .15s ease; }
+.ts-toggle[aria-expanded="true"] .ts-caret { transform:rotate(180deg); }
+.ts-list { display:flex; flex-direction:column; gap:8px; }
+.ts-mob .ts-row { display:flex; flex-wrap:wrap; column-gap:10px; padding-left:34px; }
+.ts-mob .ts-k { flex:0 0 56px; }
+@container (max-width: 620px) { .ts-grid { grid-template-columns:minmax(0,1fr); } }
+@media (prefers-reduced-motion: reduce) { .ts-caret { transition:none; } }
+
 /* ── Fitness (design 4a) ── */
 .f-row { display:grid; grid-template-columns:minmax(0,1fr) 64px 86px; gap:8px; align-items:center; padding:11px 14px; }
 .f-ellipsis { font-size:11px; color:var(--color-neutral-600); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -1940,6 +1981,8 @@ def _session_card(w: dict, ftp_test: dict | None, kick: str = "Today&rsquo;s ses
     ftp_row = _session_ftp_row(w, ftp_test)
     open_attrs = _plan_workout_attrs(w)
     desc_row = (f'<div class="t-desc">{_e(w["description"])}</div>' if w.get("description") else "")
+    if _is_strength_model(w.get("steps")):
+        desc_row += _ts_mobile(w, w["steps"])
     return f"""
     <div class="t-card t-session{' t-link' if open_attrs else ''}"{open_attrs} style="border-left:3px solid {color}">
       <div style="display:flex;justify-content:space-between;align-items:center">
@@ -2471,14 +2514,100 @@ def _step_rows(steps: dict, max_lines: int | None = None) -> str:
     return f'<ol class="wg-list">{"".join(h for h, _ in lines)}{more}</ol>'
 
 
-def _strength_rows(steps: dict) -> str:
-    out = ""
-    for s in steps["groups"]:
-        tag = f'<span class="wg-row-a">{_e(s["amount"])}</span>' if s["amount"] else ""
-        sub = " · ".join(p for p in (s["detail"], s["note"]) if p)
-        out += (f'<li class="wg-srow"><span class="wg-row-t"><span>{_e(s["label"])}</span>'
-                f'{f"<span class=wg-row-s>{_e(sub)}</span>" if sub else ""}</span>{tag}</li>')
-    return f'<ol class="wg-list">{out}</ol>'
+# ── Today: strength, as compact exercise blocks (workout_steps.strength_flow) ──
+
+_TS_MAX = 6   # desktop shows this many exercises, the rest behind "Show all"
+
+
+def _ts_dom_id(w: dict, where: str) -> str:
+    return f"ts-{where}-" + re.sub(r"[^A-Za-z0-9_-]", "", str(w.get("id") or "x"))
+
+
+def _ts_block(w: dict, b: dict) -> str:
+    """One exercise: a row per set group (warm-up / working, sets × reps, the
+    load from the data, rest), a timed rest inside it, and its cue. Rests
+    between exercises aren't shown here. It opens the workout's details at
+    this exercise."""
+    rows = ""
+    for x in b["items"]:
+        if x["kind"] == "rest":
+            if x["step"].get("durationS"):
+                rows += f'<span class="ts-ir">Rest {workout_steps._fmt_dur(x["step"]["durationS"])}</span>'
+            continue
+        load = f"@ {x['load']}" if x["load"] else "Bodyweight"
+        rest = f"rest {workout_steps._fmt_dur(x['rest'])}" if x["rest"] else ""
+        rows += (f'<span class="ts-row{" warm" if x["warmup"] else ""}">'
+                 f'<span class="ts-k">{"Warm-up" if x["warmup"] else "Working"}</span>'
+                 f'<span class="ts-a">{_e(x["amount"])}</span><span class="ts-l">{_e(load)}</span>'
+                 f'<span class="ts-r">{_e(rest)}</span></span>')
+        if x["cue"]:
+            rows += f'<span class="ts-cue">{_e(x["cue"])}</span>'
+    sets = workout_steps.plural(b["work_sets"], "working set") + (f", {b['warm_sets']} warm-up" if b["warm_sets"] else "")
+    attrs = ""
+    if w.get("id"):
+        attrs = (f' data-plan-workout="{_e(w["id"])}" data-plan-ex="{b["n"]}"'
+                 f' aria-label="{b["n"]}. {_e(b["name"])}, {_e(sets)}. Open workout details"')
+    return (f'<button type="button" class="ts-ex"{attrs}><span class="ts-head"><span class="ts-n">{b["n"]}</span>'
+            f'<span class="ts-name">{_e(b["name"])}</span></span>{rows}</button>')
+
+
+def _ts_grid(w: dict, model: dict) -> str:
+    """Desktop: every exercise in a two-column grid, the first six shown."""
+    blocks = model["blocks"]
+    head = "".join(_ts_block(w, b) for b in blocks[:_TS_MAX])
+    more = ""
+    if len(blocks) > _TS_MAX:
+        box = _ts_dom_id(w, "d")
+        more = (f'<div class="ts-more" id="{box}" hidden>{"".join(_ts_block(w, b) for b in blocks[_TS_MAX:])}</div>'
+                f'<button type="button" class="t-btn ts-all" data-ts-toggle aria-controls="{box}" aria-expanded="false"'
+                f' data-ts-open="Show less" data-ts-closed="Show all {len(blocks)} exercises">Show all {len(blocks)} exercises</button>')
+    return f'<div class="ts-grid">{head}{more}</div>'
+
+
+def _ts_mobile(w: dict, model: dict) -> str:
+    """Phone: the summary, with the exercises behind a toggle (closed)."""
+    box = _ts_dom_id(w, "m")
+    blocks = "".join(_ts_block(w, b) for b in model["blocks"])
+    return (f'<div class="ts-mob"><button type="button" class="ts-toggle" data-ts-toggle aria-controls="{box}" aria-expanded="false">'
+            f'<span class="ts-sum">{_e(model["summary"])}</span>'
+            f'<span class="ts-caret" aria-hidden="true">{_ph("caret-down", 14)}</span></button>'
+            f'<div class="ts-list" id="{box}" hidden>{blocks}</div></div>')
+
+
+def _desk_strength_hero(w: dict, ftp_test: dict | None, kick: str) -> str:
+    """A strength session: title, when, one line of intent and the actions in
+    the header, then the session's summary and its exercises full width."""
+    color = _plan_color(w["sport"])
+    act = w.get("activity")
+    model = w["steps"]
+    done = (f'<span style="display:flex;align-items:center;gap:5px;font-size:12px;color:{_DONE_COLOR}">'
+            f'{_ph("check-circle", 15)}Done</span>') if w.get("completed") else ""
+    intent = f'<p class="ts-intent" title="{_e(w["description"])}">{_e(w["description"])}</p>' if w.get("description") else ""
+    skip = {str(w.get("sport") or "").lower(), str(w.get("type") or "").lower()}
+    tags = "".join(f'<span class="td-ptag">{_e(t)}</span>' for t in (w.get("tags") or []) if str(t).lower() not in skip)
+    tags = f'<div class="td-ptags">{tags}</div>' if tags else ""
+    actions = ""
+    if w.get("id"):
+        actions = (f'<div class="td-actions-wrap ts-actions"><div class="td-actions">'
+                   f'<button type="button" class="t-btn td-btn-primary" data-plan-workout="{_e(w["id"])}">Workout details</button>'
+                   f'{_garmin_button(w)}</div><div class="td-send-msg" role="status"></div></div>')
+    return f"""
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div class="t-kick" style="color:var(--color-accent-400)">{kick}</div>
+        <div style="display:flex;align-items:center;gap:10px">{done}<span class="td-tag"
+            style="background:color-mix(in srgb, {color} 16%, transparent);color:{color}">{_e(w["sport"])}</span></div>
+      </div>
+      <div class="ts-top">
+        <div class="ts-id"><h2 class="td-title">{_e(w.get("name"))}</h2>
+          <div class="t-sub" style="font-size:13px;margin-top:2px">{_session_line(w, planned_prefix=bool(act))}</div>{intent}</div>
+        {actions}
+      </div>
+      {tags}{_session_activity_row(act)}{_session_ftp_row(w, ftp_test)}
+      <div class="ts-body"><div class="ts-summary">{_e(model["summary"])}</div>{_ts_grid(w, model)}</div>"""
+
+
+def _is_strength_model(steps) -> bool:
+    return bool(steps) and not steps.get("graph") and "blocks" in steps
 
 
 # The Send to Garmin icon: an arrow going into a watch; once sent, a tick on
@@ -2536,6 +2665,8 @@ _DESK_STEPS_MAX_LINES = 6   # longer step lists are cut here; the rest is in Wor
 
 
 def _desk_session_hero(w: dict, ftp_test: dict | None, token: str | None, kick: str) -> str:
+    if _is_strength_model(w.get("steps")):
+        return _desk_strength_hero(w, ftp_test, kick)
     color = _plan_color(w["sport"])
     act = w.get("activity")
     done = (f'<span style="display:flex;align-items:center;gap:5px;font-size:12px;color:{_DONE_COLOR}">'
@@ -2556,8 +2687,6 @@ def _desk_session_hero(w: dict, ftp_test: dict | None, token: str | None, kick: 
     if steps and steps.get("graph"):
         graph = _workout_graph(steps, w["sport"])
         listing = f'<div class="t-kick">Steps</div>{_step_rows(steps, _DESK_STEPS_MAX_LINES)}'
-    elif steps:
-        listing = f'<div class="t-kick">Exercises</div>{_strength_rows(steps)}'
     elif w.get("details"):
         listing = f'<div class="t-kick">Steps</div><div class="td-steps">{_e(w["details"])}</div>'
     else:
@@ -4064,9 +4193,10 @@ _ACTIVITY_MODAL_JS = """
   // A planned workout opens the shared workout view (tools/workout_detail.py),
   // the same one the plan page shows; a change made there reloads the page on
   // close. Offline, the dialog rendered into the page stands in.
-  window.openPlanWorkout = function (id) {
+  window.openPlanWorkout = function (id, exercise) {
     if (window.WD) {
       return window.WD.open(id, {
+        exercise: exercise || null,      // a strength exercise to show first
         fallback: function (wid) { return openPlanTemplate(wid); },
         onClose: function (changed) { if (changed) window.__reloadKeepingScroll(); }
       });
@@ -4099,16 +4229,29 @@ _ACTIVITY_MODAL_JS = """
     return inner && inner !== card ? null : card;
   }
   document.addEventListener('click', function (e) {
+    // A strength session's exercises (phone) / "Show all" (desktop): a
+    // disclosure inside the card, which must not open the card's dialog.
+    var tog = e.target.closest && e.target.closest('[data-ts-toggle]');
+    if (tog) {
+      var box = document.getElementById(tog.getAttribute('aria-controls'));
+      if (!box) return;
+      var open = tog.getAttribute('aria-expanded') !== 'true';
+      tog.setAttribute('aria-expanded', String(open));
+      box.hidden = !open;
+      var label = tog.getAttribute(open ? 'data-ts-open' : 'data-ts-closed');
+      if (label) tog.textContent = label;
+      return;
+    }
     var card = planWorkoutTarget(e);
     if (card) {
       if (card.tagName === 'A') e.preventDefault();   // the href is the no-JS fallback
-      window.openPlanWorkout(card.getAttribute('data-plan-workout'));
+      window.openPlanWorkout(card.getAttribute('data-plan-workout'), card.getAttribute('data-plan-ex'));
     }
   });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     var card = planWorkoutTarget(e);
-    if (card && card === e.target) { e.preventDefault(); window.openPlanWorkout(card.getAttribute('data-plan-workout')); }
+    if (card && card === e.target) { e.preventDefault(); window.openPlanWorkout(card.getAttribute('data-plan-workout'), card.getAttribute('data-plan-ex')); }
   });
 
   // ── Today (desktop): the workout graph — a bar or step row shows its
