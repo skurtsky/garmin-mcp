@@ -1471,7 +1471,7 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
 /* ── Today: a strength session as compact exercise blocks (_desk_strength_hero, _ts_mobile) ── */
 .ts-top { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 24px; }
 .ts-id { flex:1 1 320px; min-width:0; }
-.ts-intent { margin:6px 0 0; font-size:14px; color:var(--color-neutral-300); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-intent { margin:6px 0 0; font-size:14px; color:var(--color-neutral-300); }
 .ts-actions { flex:0 0 auto; margin-top:0; }
 .ts-body { display:flex; flex-direction:column; gap:10px; container-type:inline-size; }
 .ts-summary { font-size:13px; color:var(--color-neutral-400); font-variant-numeric:tabular-nums; }
@@ -1487,15 +1487,16 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
 .ts-n { flex:0 0 auto; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:600;
   background:color-mix(in srgb, var(--color-accent) 18%, transparent); color:var(--color-accent-300); }
 .ts-name { min-width:0; font-size:14px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ts-row { display:grid; grid-template-columns:62px 96px minmax(0,1fr) auto; gap:10px; align-items:baseline; padding-left:34px;
+.ts-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; padding-left:34px;
   font-size:13px; font-variant-numeric:tabular-nums; }
 .ts-row.warm { color:var(--color-neutral-400); }
-.ts-k { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-500); }
+.ts-k { flex:0 0 56px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-500); }
 .ts-a, .ts-r { white-space:nowrap; }
-.ts-l { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ts-r { font-size:12px; color:var(--color-neutral-500); }
+.ts-a { flex:0 0 auto; min-width:52px; }
+.ts-l { flex:1 1 max-content; min-width:0; overflow-wrap:anywhere; }  /* one line when it fits, else drops below and wraps */
+.ts-r { margin-left:auto; font-size:12px; color:var(--color-neutral-500); }
 .ts-ir, .ts-cue { padding-left:34px; font-size:12px; color:var(--color-neutral-500); }
-.ts-cue { color:var(--color-neutral-300); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ts-cue { color:var(--color-neutral-300); }
 .ts-mob { display:flex; flex-direction:column; gap:8px; }
 .ts-toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; padding:0 12px; border:0;
   border-radius:8px; background:var(--color-inset); color:inherit; font:inherit; font-size:13px; text-align:left; cursor:pointer;
@@ -1503,8 +1504,6 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
 .ts-caret { display:grid; transition:transform .15s ease; }
 .ts-toggle[aria-expanded="true"] .ts-caret { transform:rotate(180deg); }
 .ts-list { display:flex; flex-direction:column; gap:8px; }
-.ts-mob .ts-row { display:flex; flex-wrap:wrap; column-gap:10px; padding-left:34px; }
-.ts-mob .ts-k { flex:0 0 56px; }
 @container (max-width: 620px) { .ts-grid { grid-template-columns:minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) { .ts-caret { transition:none; } }
 
