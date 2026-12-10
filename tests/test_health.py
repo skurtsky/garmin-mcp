@@ -195,3 +195,36 @@ def test_get_daily_health_respiration_is_reasonable(test_date):
     for key in ('avg_waking', 'avg_sleep', 'highest', 'lowest'):
         assert key in resp, f"Missing respiration key: {key}"
     assert 5 < resp['avg_waking'] < 30
+
+
+def _fake_sleep_client(dto_extra):
+    class FakeClient:
+        def get_sleep_data(self, date):
+            return {"dailySleepDTO": {"calendarDate": date, **dto_extra}}
+    return FakeClient()
+
+
+def test_get_sleep_timestamps_parse(monkeypatch):
+    # 2026-12-10T05:09:00 and 12:30:00 as epoch ms (local wall-clock encoded as UTC)
+    dt = health.datetime(2026, 12, 10, 5, 9, tzinfo=health.timezone.utc)
+    start_ms = int(dt.timestamp() * 1000)
+    monkeypatch.setattr(health, "get_client", lambda: _fake_sleep_client({
+        "sleepStartTimestampLocal": start_ms - 8 * 3600 * 1000,
+        "sleepEndTimestampLocal": start_ms,
+        "sleepStartTimestampGMT": start_ms,
+        "sleepEndTimestampGMT": start_ms + 1000,
+    }))
+    r = health.get_sleep("2026-12-10")
+    assert r["sleep_end_local"] == "2026-12-10T05:09:00"
+    assert r["sleep_start_local"] == "2026-12-09T21:09:00"
+    assert r["sleep_start_gmt"] == "2026-12-10T05:09:00Z"
+    assert r["sleep_end_gmt"] == "2026-12-10T05:09:01Z"
+
+
+def test_get_sleep_missing_or_invalid_timestamps_are_none(monkeypatch):
+    monkeypatch.setattr(health, "get_client", lambda: _fake_sleep_client({
+        "sleepStartTimestampLocal": "garbage",
+    }))
+    r = health.get_sleep("2026-12-10")
+    for k in ("sleep_start_local", "sleep_end_local", "sleep_start_gmt", "sleep_end_gmt"):
+        assert r[k] is None

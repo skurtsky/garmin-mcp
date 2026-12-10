@@ -1,6 +1,6 @@
 # tools/health.py
 from garmin_client import get_client
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from tools.local_time import local_today
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,6 +15,19 @@ def resolve_date(date_str: str) -> str:
     if date_str == 'yesterday':
         return (local_today() - timedelta(days=1)).isoformat()
     return date_str
+
+def _epoch_ms_iso(ms, suffix: str = "") -> str | None:
+    """Epoch-ms -> ISO string (seconds precision), None if missing/invalid.
+
+    Garmin's *Local fields encode local wall-clock as if it were UTC, so the
+    result is the wall-clock time (suffix ""); the GMT fields get "Z".
+    """
+    try:
+        dt = datetime.fromtimestamp(float(ms) / 1000, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return dt.replace(tzinfo=None).isoformat(timespec="seconds") + suffix
+
 
 def get_sleep(date: str) -> dict:
     """
@@ -61,6 +74,10 @@ def get_sleep(date: str) -> dict:
         'rem_pct':              pct(rem_secs),
         'awake_pct':            pct(awake_secs),
         'awake_count':          dto.get('awakeCount'),
+        'sleep_start_local':    _epoch_ms_iso(dto.get('sleepStartTimestampLocal')),
+        'sleep_end_local':      _epoch_ms_iso(dto.get('sleepEndTimestampLocal')),
+        'sleep_start_gmt':      _epoch_ms_iso(dto.get('sleepStartTimestampGMT'), 'Z'),
+        'sleep_end_gmt':        _epoch_ms_iso(dto.get('sleepEndTimestampGMT'), 'Z'),
         'avg_hr':               dto.get('avgHeartRate'),
         'resting_hr':           sleep_raw.get('restingHeartRate'),
         'avg_hrv':              sleep_raw.get('avgOvernightHrv'),
