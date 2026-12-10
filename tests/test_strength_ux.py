@@ -266,7 +266,8 @@ _EDITOR_FUNCS = ["clockText", "clockSeconds", "stepToUI", "endsWithRest", "stepF
                  "stepsKey", "loadNumbers", "fitLoads", "loadText", "resizeLoads", "setLoadAt", "newStep", "qeRaw",
                  "qeApply", "qeGroup", "previewFresh", "qeSelector", "qeOpen", "textSync", "textStale", "regenText",
                  "builderOpen", "openBuilderFor", "strengthRow", "stepBtns", "opts", "stepsBuilder", "editorAction",
-                 "draftBase", "draftFor", "rouvyDraft", "workoutDistance", "noteHtml", "totalHtml", "qeGroupAction"]
+                 "draftBase", "draftFor", "rouvyDraft", "workoutDistance", "noteHtml", "totalHtml", "qeGroupAction",
+                 "newBlockId", "editStepField", "stepSlot", "stepAt"]
 _STUBS = """
 const STEP_SPORTS = ['run', 'bike', 'swim', 'strength'];
 const FORM_FIELDS = [];
@@ -409,10 +410,86 @@ def test_editor_duplicate_and_delete_an_exercise():
     assert out["afterDelLast"][-2:] == ["r1:00", "Plank"]                    # a rest before it stays: an exercise follows it
     # between a rest and the next exercise: only its own step goes
     assert out["afterDelPlank"][-4:] == ["Walking", "r1:00", "CalfW", "Calf"] and len(out["afterDelPlank"]) == 14
-    # duplicate goes after the rest that follows it, with a copy of that rest
+    # duplicate goes after the rest that follows it, with a copy of that rest (or straight after the last one)
     assert out["afterDup"][4:10] == ["RomanianW", "Romanian", "r1:30", "RomanianW", "Romanian", "r1:30"]
     assert out["afterDupLast"][-4:] == ["CalfW", "Calf", "CalfW", "Calf"]
     assert "changed" in out["stale"]["error"] and "changed" in out["gap"]["error"] and out["unchanged"] == 15
+
+
+def _dup_saved(steps, idxs):
+    """Duplicate the exercise at idxs in the editor's draft, then take the
+    steps it would save (stepFromUI) — the shape the plan stores."""
+    out = _run_editor("""
+      const d = { sport:'strength', steps:%s.map(s => stepToUI(s, 'strength')) };
+      out.res = qeGroup(d, 'dup', %s);
+      out.saved = stepsFromDraft(d);
+    """ % (json.dumps(steps), json.dumps(idxs)))
+    assert out["res"]["done"].startswith("Duplicated")
+    return out["saved"]
+
+
+def _blocks_after_reload(saved):
+    """Through clean_steps (save), then the grouped model (detail / Today / text)."""
+    return [(b["name"], b["indexes"]) for b in workout_steps.strength_model(_clean(saved))["blocks"]]
+
+
+def test_a_duplicate_stays_its_own_block_with_a_rest_after_it():
+    saved = _dup_saved(STRENGTH_B, [4, 5])          # RDL warm-up + working, a 1:30 rest after
+    blocks = _blocks_after_reload(saved)
+    assert blocks[1:4] == [("Romanian Deadlift", [4, 5]), ("Romanian Deadlift", [7, 8]), ("Dumbbell Row", [10])]
+    assert saved[4]["block"] == saved[5]["block"] and saved[7]["block"] == saved[8]["block"]
+    assert saved[4]["block"] != saved[7]["block"] and "block" not in saved[6]    # rests carry no id
+    text = workout_steps.strength_text(_clean(saved))
+    assert "2. Romanian Deadlift" in text and "3. Romanian Deadlift" in text
+
+
+def test_a_duplicate_stays_its_own_block_without_a_rest_or_warm_up():
+    steps = [ex("GOBLET_SQUAT", 3, 10, weightKg=16, restS=60), ex("PUSH_UP", 3, 12)]
+    saved = _dup_saved(steps, [0])                  # working sets only, no rest after
+    assert [x["exercise"] for x in saved] == ["GOBLET_SQUAT", "GOBLET_SQUAT", "PUSH_UP"]
+    assert _blocks_after_reload(saved) == [("Goblet Squat", [0]), ("Goblet Squat", [1]), ("Push Up", [2])]
+    w = {"id": "w", "sport": "strength", "name": "S", "completed": False, "garmin_blocker": None,
+         "steps": workout_steps.resolve(PLAN, "strength", _clean(saved))}
+    assert dashboard._desk_session_hero(w, None, None, "Today").count('class="ts-ex"') == 3
+    assert workout_detail._strength(_clean(saved)).count('class="wd-ex"') == 3
+
+
+def test_a_duplicate_of_the_last_exercise_stays_its_own_block():
+    saved = _dup_saved(STRENGTH_B, [13, 14])
+    blocks = _blocks_after_reload(saved)
+    assert blocks[-2:] == [("Calf Raise", [13, 14]), ("Calf Raise", [15, 16])] and len(blocks) == 7
+    # duplicating the copy again gives a third block, not a merge
+    again = _dup_saved(saved, [15, 16])
+    assert [n for n, _ in _blocks_after_reload(again)][-3:] == ["Calf Raise"] * 3
+
+
+def test_block_ids_only_split_what_they_say_and_garmin_ignores_them():
+    legacy = _clean(STRENGTH_B)
+    assert all("block" not in x for x in legacy)
+    assert len(workout_steps.strength_model(legacy)["blocks"]) == 6          # grouping without ids is unchanged
+    # a step without an id still joins its neighbour (a row added in the builder)
+    mixed = _clean([ex("GOBLET_SQUAT", 1, 8, warmup=True), rest(60), ex("GOBLET_SQUAT", 3, 8, block="a1"),
+                    ex("GOBLET_SQUAT", 3, 8, block="b2")])
+    assert [b["indexes"] for b in workout_steps.strength_model(mixed)["blocks"]] == [[0, 1, 2], [3]]
+    _, out = workout_steps.to_garmin(PLAN, "strength", mixed)
+    assert all("block" not in g for g in out)
+    for bad in ("", "has space", "x" * 33, 7):
+        with pytest.raises(plan_doc.PlanError, match="block must be"):
+            _clean([ex("GOBLET_SQUAT", 1, 8, block=bad)])
+    with pytest.raises(plan_doc.PlanError):
+        _clean([{"kind": "rest", "durationS": 60, "block": "a1"}])           # only exercises take one
+
+
+def test_renaming_a_row_in_the_builder_drops_its_block_id():
+    out = _run_editor("""
+      state.editDraft = { sport:'strength', steps:[stepToUI({kind:'exercise', exercise:'GOBLET_SQUAT', sets:3, reps:10, block:'b1'}, 'strength')] };
+      out.loaded = state.editDraft.steps[0].block;
+      editStepField({ getAttribute: k => ({ 'data-step':'0', 'data-sk':'sets' })[k], value:'4' }, false);
+      out.kept = state.editDraft.steps[0].block;
+      editStepField({ getAttribute: k => ({ 'data-step':'0', 'data-sk':'exercise' })[k], value:'Push Up' }, false);
+      out.renamed = state.editDraft.steps[0].block; out.saved = stepFromUI(state.editDraft.steps[0], 'strength');
+    """)
+    assert out["loaded"] == "b1" and out["kept"] == "b1" and out["renamed"] == "" and "block" not in out["saved"]
 
 
 def test_editor_new_exercise_inherits_the_unit_and_opens_the_builder():

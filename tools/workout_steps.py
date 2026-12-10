@@ -38,7 +38,9 @@ Strength has no graph; its steps are exercises::
      {"kind": "rest", "durationS": 120}]
 
 (``reps`` or ``durationS``; ``weightKg``/``weightLb`` or a per-set
-``setWeightsKg``/``setWeightsLb``; ``warmup: true`` marks warm-up sets.)
+``setWeightsKg``/``setWeightsLb``; ``warmup: true`` marks warm-up sets;
+``block``, an optional id, keeps a duplicated exercise its own block — see
+:func:`strength_flow`. Garmin never sees it.)
 
 This module is pure: :func:`clean_steps` validates (raising ``PlanError``),
 :func:`resolve` turns steps into what Today shows, and :func:`to_garmin`
@@ -72,7 +74,8 @@ RAMPS = ("build", "recover")
 _REPEAT_KEYS = {"kind", "count", "steps", "note", "skipLastRest"}
 _REST_KINDS = ("recovery", "rest")
 _EXERCISE_KEYS = {"kind", "exercise", "sets", "reps", "durationS", "weightKg", "weightLb",
-                  "setWeightsKg", "setWeightsLb", "restS", "warmup", "note"}
+                  "setWeightsKg", "setWeightsLb", "restS", "warmup", "note", "block"}
+_BLOCK_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 _STRENGTH_REST_KEYS = {"kind", "durationS", "note"}
 
 
@@ -237,6 +240,10 @@ def _clean_strength_step(step, where: str) -> dict:
         out["restS"] = _number(step["restS"], f"{where}.restS", low=0, high=3600)
     if step.get("warmup"):
         out["warmup"] = True
+    if step.get("block") is not None:
+        if not isinstance(step["block"], str) or not _BLOCK_ID.fullmatch(step["block"]):
+            raise PlanError(f"{where}.block must be 1–32 letters, digits, - or _.")
+        out["block"] = step["block"]
     if step.get("note"):
         out["note"] = str(step["note"])
     return out
@@ -729,7 +736,13 @@ def strength_flow(steps: list[dict]) -> list[dict]:
     one ``{"kind": "block"}``; a rest between exercises (a transition rest)
     stays its own ``{"kind": "rest"}``. Every item keeps ``index``, its
     position in ``steps``, and a block lists all of its steps' ``indexes``, so
-    an editor can map what's shown back to the steps it came from."""
+    an editor can map what's shown back to the steps it came from.
+
+    Steps may carry a ``block`` id. Two steps on the same exercise with
+    different ids are different blocks (a duplicated exercise stays its own
+    block, rest or no rest between them); a step without an id joins its
+    neighbour as before, so plans written without ids group as they always
+    have."""
     flow: list[dict] = []
     cur, pending = None, []
 
@@ -744,13 +757,15 @@ def strength_flow(steps: list[dict]) -> list[dict]:
         if s.get("kind") == "rest":
             pending.append((i, s))
         elif s.get("kind") == "exercise":
-            if cur and cur["exercise"] == s.get("exercise"):
+            gid = s.get("block")
+            if cur and cur["exercise"] == s.get("exercise") and not (gid and cur["group"] and gid != cur["group"]):
                 cur["items"].extend({"kind": "rest", "index": j, "step": r} for j, r in pending)
                 pending = []
+                cur["group"] = cur["group"] or gid
             else:
                 close()
                 cur = {"kind": "block", "exercise": s.get("exercise"), "name": exercise_name(s.get("exercise")),
-                       "items": []}
+                       "group": gid, "items": []}
             cur["items"].append(_set_item(i, s))
     close()
     n = 0

@@ -1767,7 +1767,7 @@ function stepToUI(s, sport) {
       sets: String(s.sets || 1), mode: s.durationS ? 'time' : 'reps', reps: s.reps != null ? String(s.reps) : '',
       time: s.durationS ? clockText(s.durationS) : '', unit: (s.weightLb != null || s.setWeightsLb) ? 'lb' : 'kg',
       load: wave ? wave.join(', ') : (s.weightKg != null ? String(s.weightKg) : s.weightLb != null ? String(s.weightLb) : ''),
-      rest: s.restS != null ? clockText(s.restS) : '', warmup: !!s.warmup, note: s.note || '' };
+      rest: s.restS != null ? clockText(s.restS) : '', warmup: !!s.warmup, note: s.note || '', block: s.block || '' };
   }
   if (sport === 'strength') return { kind: 'rest', time: s.durationS ? clockText(s.durationS) : '', note: s.note || '' };
   const t = s.target || {};
@@ -1804,6 +1804,7 @@ function stepFromUI(u, sport) {
     if (rest != null) out.restS = rest;
     if (u.warmup) out.warmup = true;
     if (u.note && u.note.trim()) out.note = u.note.trim();
+    if (u.block) out.block = u.block;
     return out;
   }
   if (sport === 'strength') {
@@ -1968,7 +1969,15 @@ function qeApply(d, what, i, set, raw) {
    except that deleting never leaves two rests side by side, or a rest
    at either end: the rest that followed the exercise goes with it (or the
    one before it, for the last exercise). A copy goes after the rest that
-   follows the exercise, with a copy of that rest, so the two stay apart. */
+   follows the exercise (with a copy of that rest), or straight after it.
+   The same exercise next to itself would show as one block, so the
+   original and the copy each get a block id (workout_steps.strength_flow
+   keeps steps with different ids apart). */
+function newBlockId(d) {
+  let id;
+  do { id = 'b' + Math.random().toString(36).slice(2, 8); } while (d.steps.some(u => u.block === id));
+  return id;
+}
 function qeGroup(d, act, idxs) {
   const steps = d.steps;
   const ok = idxs.length && idxs.every((x, k) => Number.isInteger(x) && steps[x] && (k === 0 || x === idxs[k - 1] + 1));
@@ -1988,7 +1997,12 @@ function qeGroup(d, act, idxs) {
     return { done: 'Deleted ' + (name || 'exercise') + '.' };
   }
   if (act === 'dup') {
+    const own = idxs.map(x => steps[x]).filter(u => u.kind === 'exercise');
+    const mine = (own.find(u => u.block) || {}).block || newBlockId(d);
+    own.forEach(u => { u.block = mine; });
+    const theirs = newBlockId(d);
     const copy = idxs.map(x => JSON.parse(JSON.stringify(steps[x])));
+    copy.forEach(u => { if (u.kind === 'exercise') u.block = theirs; });
     if (after && after.kind === 'rest') steps.splice(end + 2, 0, ...copy, JSON.parse(JSON.stringify(after)));
     else steps.splice(end + 1, 0, ...copy);
     return { done: 'Duplicated ' + (name || 'exercise') + '.' };
@@ -2595,6 +2609,8 @@ function editStepField(el, rerender) {
   if (!u) return;
   const key = el.getAttribute('data-sk');
   u[key] = el.type === 'checkbox' ? el.checked : el.value;
+  // A renamed row is no longer the copy it was: it groups by its name again.
+  if (key === 'exercise' && u.block) u.block = '';
   if (key === 'tgt') u.tv = u.tgt === 'pctFtp' ? '75' : u.tgt === 'rpe' ? '5' : u.tgt === 'none' ? '' : '2';
   if (key === 'tv') {
     const b = document.querySelector('[data-we-shape="' + el.getAttribute('data-step') + '"]');
