@@ -651,3 +651,32 @@ def test_viewer_script_parses():
     script = max(re.findall(r"<script(?![^>]*src)[^>]*>(.*?)</script>", src, re.S), key=len)
     res = subprocess.run([_NODE, "--check", "-"], input=script, capture_output=True, text=True, timeout=30)
     assert res.returncode == 0, res.stderr
+
+
+def _css_rules(css, selectors):
+    out = {}
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        for one in (x.strip() for x in sel.split(",")):
+            if one in selectors:
+                out[one] = out.get(one, "") + body
+    return out
+
+
+def test_today_strength_loads_cues_and_intent_are_never_truncated():
+    css = dashboard.render_dashboard_html({"date": "2026-09-17", "plan": None})
+    rules = _css_rules(css, {".ts-row", ".ts-k", ".ts-a", ".ts-l", ".ts-r", ".ts-cue", ".ts-intent", ".ts-ir"})
+    assert {".ts-l", ".ts-cue", ".ts-intent", ".ts-row"} <= set(rules)
+    for sel in (".ts-l", ".ts-cue", ".ts-intent", ".ts-row"):
+        for bad in ("text-overflow", "overflow:hidden", "white-space:nowrap", "line-clamp"):
+            assert bad not in rules[sel].replace(" ", ""), (sel, bad)
+    assert "flex-wrap:wrap" in rules[".ts-row"].replace(" ", "")      # a long load list wraps, it isn't cut
+
+
+def test_today_strength_renders_full_loads_cue_and_hold():
+    many = ex("BARBELL_BACK_SQUAT", 8, 5, setWeightsLb=[45, 65, 85, 105, 125, 135, 145, 155])
+    hold = ex("PLANK", 3, durationS=90)
+    html = dashboard._desk_session_hero(_today_w([many, hold]), None, None, "Today")
+    assert "@ 45 / 65 / 85 / 105 / 125 / 135 / 145 / 155" in html
+    assert "3 \u00d7 1:30" in html and 'class="ts-intent"' in html and "Heavy lower, controlled tempo." in html
+    full = dashboard._desk_session_hero(_today_w(), None, None, "Today")
+    assert "@ 105 / 110 / 115 lb" in full and ">Slow and controlled<" in full
