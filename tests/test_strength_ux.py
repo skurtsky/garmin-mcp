@@ -670,6 +670,11 @@ def test_today_strength_loads_cues_and_intent_are_never_truncated():
         for bad in ("text-overflow", "overflow:hidden", "white-space:nowrap", "line-clamp"):
             assert bad not in rules[sel].replace(" ", ""), (sel, bad)
     assert "flex-wrap:wrap" in rules[".ts-row"].replace(" ", "")      # a long load list wraps, it isn't cut
+    # The short kind label is the exception: WARM-UP stays intact rather than
+    # breaking at its hyphen, while the flexible load beside it can still wrap.
+    assert "white-space:nowrap" in rules[".ts-k"].replace(" ", "")
+    basis = re.search(r"flex:\s*0\s+0\s+(\d+)px", rules[".ts-k"])
+    assert basis and int(basis.group(1)) >= 62
 
 
 def test_today_strength_renders_full_loads_cue_and_hold():

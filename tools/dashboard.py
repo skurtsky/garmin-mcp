@@ -1490,9 +1490,9 @@ input.hide { position:absolute; opacity:0; width:0; height:0; pointer-events:non
 .ts-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; padding-left:34px;
   font-size:13px; font-variant-numeric:tabular-nums; }
 .ts-row.warm { color:var(--color-neutral-400); }
-.ts-k { flex:0 0 56px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-500); }
+.ts-k { flex:0 0 62px; white-space:nowrap; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--color-neutral-500); }
 .ts-a, .ts-r { white-space:nowrap; }
-.ts-a { flex:0 0 auto; min-width:52px; }
+.ts-a { flex:0 0 auto; min-width:46px; }
 .ts-l { flex:1 1 max-content; min-width:0; overflow-wrap:anywhere; }  /* one line when it fits, else drops below and wraps */
 .ts-r { margin-left:auto; font-size:12px; color:var(--color-neutral-500); }
 .ts-ir, .ts-cue { padding-left:34px; font-size:12px; color:var(--color-neutral-500); }
