@@ -81,11 +81,16 @@ def _with_source(payload, info: dict):
     return {**payload, "data_source": info} if isinstance(payload, dict) else payload
 
 
-def daily_payload(column: str, date_str: str, live_fn: Callable[[str], dict]) -> dict:
+def daily_payload(column: str, date_str: str, live_fn: Callable[[str], dict],
+                  required_keys: tuple = ()) -> dict:
     """Serve one per-day tool from daily_metrics.<column>, else `live_fn`.
 
     `column` is the JSONB column sync_garmin.py fills from `live_fn` itself
     (e.g. 'sleep_data' ← get_sleep), so both paths return the same shape.
+
+    A stored payload missing any of `required_keys` (older rows written before
+    a key was added) isn't served as current; it goes live, and is only used
+    as a stale fallback if the live call fails.
     """
     d = resolve_date(date_str)
 
@@ -98,7 +103,8 @@ def daily_payload(column: str, date_str: str, live_fn: Callable[[str], dict]) ->
             logger.warning("DB read of daily_metrics for %s failed; going live", d, exc_info=True)
     payload = (row or {}).get(column)
 
-    if payload and row_is_usable(d, row.get("synced_at")):
+    complete = isinstance(payload, dict) and all(k in payload for k in required_keys)
+    if payload and complete and row_is_usable(d, row.get("synced_at")):
         return _with_source(payload, _source("db", row["synced_at"]))
 
     try:

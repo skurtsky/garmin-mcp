@@ -123,6 +123,39 @@ def test_null_payload_goes_live(monkeypatch):
     assert calls == [LAST_WEEK]
 
 
+def test_stored_row_missing_required_key_goes_live(monkeypatch):
+    _rows_by_date(monkeypatch, {LAST_WEEK: {"sleep_data": {"sleep_score": 81},
+                                            "synced_at": _final_synced_at(LAST_WEEK)}})
+    calls = []
+    result = db_first.daily_payload("sleep_data", LAST_WEEK, _live(calls),
+                                    required_keys=("sleep_end_local",))
+    assert calls == [LAST_WEEK]
+    assert result["data_source"]["source"] == "live"
+
+
+def test_stored_row_with_required_key_even_null_is_served(monkeypatch):
+    _rows_by_date(monkeypatch, {LAST_WEEK: {"sleep_data": {"sleep_end_local": None},
+                                            "synced_at": _final_synced_at(LAST_WEEK)}})
+    calls = []
+    result = db_first.daily_payload("sleep_data", LAST_WEEK, _live(calls),
+                                    required_keys=("sleep_end_local",))
+    assert calls == []
+    assert result["data_source"]["source"] == "db"
+
+
+def test_incomplete_row_is_stale_fallback_when_live_fails(monkeypatch):
+    _rows_by_date(monkeypatch, {LAST_WEEK: {"sleep_data": {"sleep_score": 81},
+                                            "synced_at": _final_synced_at(LAST_WEEK)}})
+
+    def boom(d):
+        raise RuntimeError("Garmin down")
+
+    result = db_first.daily_payload("sleep_data", LAST_WEEK, boom,
+                                    required_keys=("sleep_end_local",))
+    assert result["sleep_score"] == 81
+    assert result["data_source"]["stale"] is True
+
+
 def test_live_failure_falls_back_to_stale_row(monkeypatch):
     synced = NOW - timedelta(hours=3)
     _rows_by_date(monkeypatch, {TODAY: {"training_data": {"score": 55}, "synced_at": synced}})

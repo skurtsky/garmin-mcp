@@ -284,7 +284,8 @@ def rename_activity(activity_id: int, name: str) -> dict:
 @mcp.tool()
 def sleep(date: str) -> dict:
     """
-    Get sleep quality and recovery metrics for a given date.
+    Get sleep quality and recovery metrics for a given date, including
+    sleep start/end timestamps (local wall-clock and GMT).
     Garmin files sleep under the wake-up date — so 'last night's sleep'
     should use today's date, not yesterday's.
 
@@ -295,7 +296,8 @@ def sleep(date: str) -> dict:
     Args:
         date: Date in YYYY-MM-DD format. Use today's date for last night's sleep.
     """
-    return db_first.daily_payload("sleep_data", date, get_sleep)
+    return db_first.daily_payload("sleep_data", date, get_sleep,
+                                  required_keys=("sleep_end_local",))
 
 
 @mcp.tool()
