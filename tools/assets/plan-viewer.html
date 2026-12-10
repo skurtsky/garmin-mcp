@@ -266,11 +266,11 @@ function applyServer(data) {
   syncStateFromPlan();
   state.revisions = null;
 }
-function saveOps(operations, onDone) {
+function saveOps(operations, onDone, onError) {
   state.saving = true; render();
   return api('operations', { operations })
     .then(data => { applyServer(data); if (onDone) onDone(); })
-    .catch(err => alert('Could not save: ' + err.message))
+    .catch(err => { if (!(onError && onError(err))) alert('Could not save: ' + err.message); })
     .finally(() => { state.saving = false; render(); });
 }
 
@@ -1794,9 +1794,12 @@ function stepFromUI(u, sport) {
     const out = { kind: 'exercise', exercise: (u.exercise || '').trim().toUpperCase().replace(/[\s-]+/g, '_'), sets: parseInt(u.sets, 10) || 1 };
     if (u.mode === 'time') { const s = clockSeconds(u.time, 'sec'); if (s) out.durationS = s; }
     else if (u.reps !== '' && !isNaN(Number(u.reps))) out.reps = Number(u.reps);
-    const loads = String(u.load || '').split(',').map(x => x.trim()).filter(Boolean).map(Number);
-    if (loads.length > 1) out[u.unit === 'lb' ? 'setWeightsLb' : 'setWeightsKg'] = loads;
-    else if (loads.length === 1 && !isNaN(loads[0])) out[u.unit === 'lb' ? 'weightLb' : 'weightKg'] = loads[0];
+    let loads = String(u.load || '').split(',').map(x => x.trim()).filter(Boolean).map(Number);
+    // A per-set list follows the set count (the last load repeats, extras
+    // drop); one that's the same for every set is just that load.
+    if (loads.length > 1 && !loads.some(isNaN)) loads = fitLoads(loads, out.sets);
+    if (loads.length > 1 && loads.some(x => x !== loads[0])) out[u.unit === 'lb' ? 'setWeightsLb' : 'setWeightsKg'] = loads;
+    else if (loads.length && !isNaN(loads[0])) out[u.unit === 'lb' ? 'weightLb' : 'weightKg'] = loads[0];
     const rest = clockSeconds(u.rest, 'sec');
     if (rest != null) out.restS = rest;
     if (u.warmup) out.warmup = true;
@@ -1807,6 +1810,7 @@ function stepFromUI(u, sport) {
     const out = { kind: 'rest' };
     const s = clockSeconds(u.time, 'sec');
     if (s) out.durationS = s;
+    if (u.note && u.note.trim()) out.note = u.note.trim();
     return out;
   }
   const out = { kind: u.kind };
@@ -1840,6 +1844,43 @@ function isRange(u) {
 function stepsFromDraft(d) {
   return STEP_SPORTS.includes(d.sport) ? d.steps.map(u => stepFromUI(u, d.sport)) : [];
 }
+function stepsKey(d) { return JSON.stringify(stepsFromDraft(d)); }
+
+/* ── Strength loads in the draft ──
+   A row's load is text: "60" for every set, "60, 65, 70" set by set, "" for
+   bodyweight. These keep it that way through quick edits and set changes. */
+function loadNumbers(text) {
+  const nums = String(text == null ? '' : text).split(',').map(x => x.trim()).filter(Boolean).map(Number);
+  return nums.some(isNaN) ? null : nums;          // null: something in it isn't a number
+}
+/* Per-set loads for n sets: the last load repeats when sets are added, extra ones drop. */
+function fitLoads(loads, n) {
+  const out = loads.slice(0, Math.max(1, n));
+  while (out.length < n) out.push(out[out.length - 1]);
+  return out;
+}
+/* Back to text: one load when every set is the same. */
+function loadText(loads) {
+  if (!loads.length) return '';
+  return loads.every(x => x === loads[0]) ? String(loads[0]) : loads.join(', ');
+}
+function resizeLoads(u, n) {
+  const l = loadNumbers(u.load);
+  if (l && l.length > 1) u.load = loadText(fitLoads(l, n));
+}
+/* Set i's load becomes w: one load turns into a per-set list (the other
+   sets keep theirs) and a list that ends up all the same becomes one load.
+   Without a load (bodyweight) there's nothing for the other sets to keep,
+   so every set takes it. False when the load text needs fixing first. */
+function setLoadAt(u, i, w) {
+  const l = loadNumbers(u.load);
+  if (!l) return false;
+  if (!l.length) { u.load = String(w); return true; }
+  const all = fitLoads(l, Math.max(1, parseInt(u.sets, 10) || 1));
+  all[i] = w;
+  u.load = loadText(all);
+  return true;
+}
 function newStep(sport, what) {
   if (what === 'exercise') return { kind: 'exercise', exercise: '', sets: '3', mode: 'reps', reps: '10', time: '', unit: 'kg', load: '', rest: '1:30', warmup: false, note: '' };
   if (what === 'rest') return { kind: 'rest', time: '2:00', note: '' };
@@ -1857,6 +1898,246 @@ function stepSlot(d, path) {
 }
 function stepAt(d, path) { const s = stepSlot(d, path); return s.list[s.i]; }
 
+/* ── Strength quick edits in the preview ──
+   The preview's values carry data-qe (what), data-qe-i (the step's index)
+   and, for a load, data-qe-set; an exercise block carries data-qe-group, the
+   indexes of its steps (tools/workout_detail.py). They're only acted on while
+   the preview matches the draft, so an index always means the step it
+   was drawn from. */
+const QE_WORDS = { sets: 'sets', reps: 'reps', hold: 'hold', load: 'load', rest: 'rest', restStep: 'rest' };
+function qeRaw(d, what, i, set) {
+  const u = d.steps[i];
+  if (!u) return null;
+  if (what === 'restStep') return u.kind === 'rest' ? u.time : null;
+  if (u.kind !== 'exercise') return null;
+  if (what === 'sets') return u.sets;
+  if (what === 'reps') return u.mode === 'time' && u.time ? null : u.reps;
+  if (what === 'hold') return u.mode === 'time' ? u.time : null;
+  if (what === 'rest') return u.rest;
+  if (what === 'load') {
+    const l = loadNumbers(u.load);
+    if (!l) return null;
+    return l.length ? String(fitLoads(l, Math.max(1, parseInt(u.sets, 10) || 1))[set] ?? '') : '';
+  }
+  return null;
+}
+/* Apply one quick edit to the draft. {error} leaves the draft as it was;
+   an empty value changes nothing; {changed, text} is what the value now reads. */
+function qeApply(d, what, i, set, raw) {
+  const u = d.steps[i];
+  const before = qeRaw(d, what, i, set);
+  if (before == null) return { error: 'That step has changed — try again.' };
+  const v = String(raw == null ? '' : raw).trim();
+  if (v === '' || v === String(before)) return { changed: false };
+  const whole = (lo, hi) => /^\d+$/.test(v) && Number(v) >= lo && Number(v) <= hi ? Number(v) : null;
+  if (what === 'sets') {
+    const n = whole(1, 20);
+    if (n == null) return { error: 'Sets: a whole number from 1 to 20.' };
+    resizeLoads(u, n);
+    u.sets = String(n);
+    return { changed: true, text: n + (n === 1 ? ' set' : ' sets') };
+  }
+  if (what === 'reps') {
+    const n = whole(1, 200);
+    if (n == null) return { error: 'Reps: a whole number from 1 to 200.' };
+    u.mode = 'reps';
+    u.reps = String(n);
+    return { changed: true, text: n + ' reps' };
+  }
+  if (what === 'hold' || what === 'rest' || what === 'restStep') {
+    const s = clockSeconds(v, 'sec');
+    const lo = what === 'rest' ? 0 : 1;
+    if (s == null || !(s >= lo && s <= 3600)) return { error: (what === 'hold' ? 'Hold' : 'Rest') + ': a time like 1:30, or seconds, up to 60:00.' };
+    const t = clockText(s);
+    if (what === 'rest') { u.rest = t; return { changed: true, text: s ? 'rest ' + t : 'no rest' }; }
+    u.time = t;
+    return { changed: true, text: what === 'hold' ? t + ' hold' : t };
+  }
+  if (what === 'load') {
+    const m = /^(\d+(?:\.\d+)?)\s*(kg|lbs?)?$/i.exec(v);
+    const w = m ? Number(m[1]) : NaN;
+    if (!m || !(w >= 0 && w <= 1000)) return { error: 'Load: a number from 0 to 1000.' };
+    if (m[2] && m[2].toLowerCase().replace('lbs', 'lb') !== u.unit) return { error: 'This exercise is in ' + u.unit + '. Change the unit in the step builder.' };
+    if (!setLoadAt(u, set, w)) return { error: 'Fix this exercise\'s load in the step builder first.' };
+    return { changed: true, text: w + ' ' + u.unit };
+  }
+  return { error: 'That can\'t be edited here.' };
+}
+/* Duplicate or delete one exercise: the steps of its block (warm-up and
+   working sets, and rests between them). Rests between exercises stay,
+   except that deleting never leaves two rests side by side, or a rest
+   at either end: the rest that followed the exercise goes with it (or the
+   one before it, for the last exercise). A copy goes after the rest that
+   follows the exercise, with a copy of that rest, so the two stay apart. */
+function qeGroup(d, act, idxs) {
+  const steps = d.steps;
+  const ok = idxs.length && idxs.every((x, k) => Number.isInteger(x) && steps[x] && (k === 0 || x === idxs[k - 1] + 1));
+  const ex = ok && idxs.map(x => steps[x]).filter(u => u.kind === 'exercise');
+  const name = ex && ex.length ? ex[0].exercise : '';
+  if (!ok || !ex.length || steps[idxs[0]].kind !== 'exercise' || steps[idxs[idxs.length - 1]].kind !== 'exercise'
+      || ex.some(u => u.exercise.trim().toLowerCase() !== name.trim().toLowerCase())) {
+    return { error: 'That exercise has changed — try again.' };
+  }
+  const start = idxs[0], end = idxs[idxs.length - 1];
+  const before = steps[start - 1], after = steps[end + 1];
+  if (act === 'del') {
+    let from = start, to = end;
+    if (after && after.kind === 'rest' && (!before || before.kind === 'rest')) to = end + 1;
+    else if (!after && before && before.kind === 'rest') from = start - 1;
+    steps.splice(from, to - from + 1);
+    return { done: 'Deleted ' + (name || 'exercise') + '.' };
+  }
+  if (act === 'dup') {
+    const copy = idxs.map(x => JSON.parse(JSON.stringify(steps[x])));
+    if (after && after.kind === 'rest') steps.splice(end + 2, 0, ...copy, JSON.parse(JSON.stringify(after)));
+    else steps.splice(end + 1, 0, ...copy);
+    return { done: 'Duplicated ' + (name || 'exercise') + '.' };
+  }
+  return { error: 'Unknown action.' };
+}
+function previewFresh(d) {
+  return !!(d.preview && d.preview.html && !d.preview.error && d.preview.key === stepsKey(d));
+}
+function qeSelector(el) {
+  if (!el || !el.getAttribute || !el.getAttribute('data-qe')) return null;
+  return '[data-qe="' + el.getAttribute('data-qe') + '"][data-qe-i="' + el.getAttribute('data-qe-i') + '"]'
+    + (el.hasAttribute('data-qe-set') ? '[data-qe-set="' + el.getAttribute('data-qe-set') + '"]' : '');
+}
+function qeLabel(el) {
+  const block = el.closest('.wd-ex');
+  const name = block ? (block.querySelector('.wd-ex-n') || {}).textContent || '' : '';
+  const row = el.closest('.wd-srow');
+  const set = row ? (row.querySelector('.wd-sl') || {}).textContent || '' : '';
+  return 'Edit ' + QE_WORDS[el.getAttribute('data-qe')] + (name ? ', ' + name : '') + (set ? ', set ' + set : '') + ': ' + el.textContent.trim();
+}
+/* Quick edit on: values are buttons (tab to one, Enter or tap opens it);
+   off: a double-click still edits one. */
+function qeDecorate() {
+  const d = state.editDraft;
+  const box = document.querySelector('[data-we-preview]');
+  if (!d || !box || d.sport !== 'strength') return;
+  box.classList.toggle('we-qe', !!d.qe);
+  box.querySelectorAll('[data-qe]').forEach(el => {
+    if (d.qe) { el.tabIndex = 0; el.setAttribute('role', 'button'); el.setAttribute('aria-label', qeLabel(el)); el.removeAttribute('title'); }
+    else { el.removeAttribute('tabindex'); el.removeAttribute('role'); el.removeAttribute('aria-label'); el.title = 'Double-click to edit'; }
+  });
+}
+function qeNote(text, undo) {
+  const d = state.editDraft;
+  if (!d) return;
+  d.qeMsg = text ? { text, undo: !!undo } : null;
+  paintNote();
+}
+function qeOpen(el) {
+  const d = state.editDraft;
+  if (!d || d.sport !== 'strength' || el.querySelector('input')) return;
+  if (!previewFresh(d)) return qeNote(d.preview && d.preview.error ? 'Fix the step above first.' : 'Updating the preview — try again in a moment.');
+  const what = el.getAttribute('data-qe'), i = Number(el.getAttribute('data-qe-i')), set = Number(el.getAttribute('data-qe-set') || 0);
+  const raw = qeRaw(d, what, i, set);
+  if (raw == null) return qeNote(what === 'load' ? 'Fix this exercise\'s load in the step builder first.' : 'That step has changed — try again.');
+  const label = qeLabel(el), old = el.innerHTML;
+  el.classList.add('editing');
+  el.innerHTML = '<input class="we-qi" type="text" value="' + esc(raw) + '" size="' + Math.max(3, String(raw).length + 1) + '"'
+    + ' inputmode="' + (what === 'load' ? 'decimal' : what === 'sets' || what === 'reps' ? 'numeric' : 'text') + '"'
+    + ' aria-label="' + esc(label) + '" autocomplete="off">';
+  const inp = el.querySelector('input');
+  let done = false;
+  const finish = commit => {
+    if (done) return;
+    done = true;
+    const res = commit ? qeApply(d, what, i, set, inp.value) : { changed: false };
+    el.classList.remove('editing');
+    const refocus = () => { if (d.qe) el.focus({ preventScroll: true }); };
+    if (!res.changed) {
+      el.innerHTML = old;
+      if (res.error) qeNote(res.error); else if (d.qeMsg && !d.qeMsg.undo) qeNote('');
+      if (d.previewDirty) paintPreview();
+      return refocus();
+    }
+    el.textContent = res.text;
+    el.classList.add('pending');
+    state.weQeFocus = qeSelector(el);
+    refocus();
+    qeNote('');
+    afterQuickEdit();
+  };
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+  inp.focus({ preventScroll: true });
+  inp.select();
+}
+function qeGroupAction(btn) {
+  const d = state.editDraft;
+  const block = btn.closest('[data-qe-group]');
+  if (!d || !block) return;
+  if (!previewFresh(d)) return qeNote('Updating the preview — try again in a moment.');
+  const idxs = block.getAttribute('data-qe-group').split(',').map(Number);
+  const snapshot = JSON.stringify(d.steps);
+  const res = qeGroup(d, btn.getAttribute('data-qe-act'), idxs);
+  if (res.error) return qeNote(res.error);
+  d.qeUndo = snapshot;
+  d.qeMsg = { text: res.done, undo: true };
+  render();
+  schedulePreview(true);
+  const undo = document.querySelector('[data-we-act="qe-undo"]');   // the block (and its button) may be gone
+  if (undo) undo.focus({ preventScroll: true });
+}
+function afterQuickEdit() {
+  paintBuilder();
+  schedulePreview(true);
+}
+
+/* ── The text version of strength steps ──
+   The server writes the canonical text for the steps with each preview
+   (workout_steps.strength_text). Text that's empty, or exactly the canonical
+   text of the steps it came with, follows the steps as they change; text
+   written by hand is left alone, and says so when the steps move on. */
+function textSync(d, key, canon) {
+  if (!d || d.sport !== 'strength' || typeof canon !== 'string') return;
+  d.canon = { key, text: canon };
+  const hr = String(d.humanReadable || '').trim();
+  if (d.textMode == null) {
+    if (!hr) d.textMode = 'auto';
+    else if (key === d.textKey) d.textMode = hr === canon.trim() ? 'auto' : 'manual';
+    else return;                    // the steps changed before their text was checked: leave it
+  }
+  if (d.textMode === 'auto' && key !== d.textKey) {
+    d.humanReadable = canon;
+    d.textKey = key;
+    paintText();
+  }
+}
+function textStale(d) {
+  if (!d || d.sport !== 'strength' || d.textMode === 'auto' || !d.canon) return false;
+  const key = stepsKey(d);
+  return d.canon.key === key && key !== d.textKey && String(d.humanReadable || '').trim() !== d.canon.text.trim();
+}
+function regenText(d) {
+  if (!d.canon) return;
+  d.humanReadable = d.canon.text;
+  d.textMode = 'auto';
+  d.textKey = d.canon.key;
+  paintText();
+}
+/* Before saving: the text caught up with the steps (one preview, if the
+   last one is behind them). */
+function syncTextNow(d) {
+  if (d.sport !== 'strength') return Promise.resolve();
+  const steps = stepsFromDraft(d), key = JSON.stringify(steps);
+  if (d.canon && d.canon.key === key) return Promise.resolve();
+  if (!steps.length) { textSync(d, key, ''); return Promise.resolve(); }
+  return api('steps/preview', { sport: d.sport, steps }).then(r => textSync(d, key, r.text)).catch(() => {});
+}
+function paintText() {
+  const d = state.editDraft;
+  const ta = document.querySelector('[data-edit-field="humanReadable"]');
+  if (d && ta && ta !== document.activeElement) ta.value = d.humanReadable;
+  paintNote();
+}
+
 let previewTimer = null, previewSeq = 0;
 function schedulePreview(now) {
   clearTimeout(previewTimer);
@@ -1866,12 +2147,27 @@ function runPreview() {
   const d = state.editDraft;
   if (!d) return;
   const steps = stepsFromDraft(d);
+  const key = JSON.stringify(steps);
   const seq = ++previewSeq;
-  if (!steps.length) { d.preview = { html: '', error: '', totalMinutes: null }; return paintPreview(); }
+  if (!steps.length) { d.preview = { html: '', error: '', totalMinutes: null, key }; textSync(d, key, ''); return paintPreview(); }
   api('steps/preview', { sport: d.sport, steps })
-    .then(r => { if (seq === previewSeq) { d.preview = { html: r.html, error: '', totalMinutes: r.totalMinutes, estimated: r.estimated }; paintPreview(); } })
-    .catch(err => { if (seq === previewSeq) { d.preview = Object.assign({}, d.preview, { error: stepError(err.message) }); paintPreview(); } });
+    .then(r => {
+      textSync(d, key, r.text);    // even when a newer preview is on its way: the pair still holds
+      if (seq === previewSeq) { d.preview = { html: r.html, error: '', totalMinutes: r.totalMinutes, estimated: r.estimated, key }; paintPreview(); }
+    })
+    .catch(err => {
+      if (seq !== previewSeq) return;
+      d.preview = Object.assign({}, d.preview, { error: stepError(err.message) });
+      if (openBuilderFor(d, err.message)) render(); else paintPreview();
+    });
 }
+/* A strength builder that's closed opens when an error names one of its rows. */
+function openBuilderFor(d, msg) {
+  if (!d || d.sport !== 'strength' || builderOpen(d) || !/^steps\[\d+\]/.test(String(msg))) return false;
+  d.builderOpen = true;
+  return true;
+}
+function builderOpen(d) { return d.sport !== 'strength' || !d.steps.length || !!d.builderOpen; }
 /* The server names a bad step by its path ("steps[1].steps[0].target.pctFtp");
    say it the way the builder shows it ("Step 2: % FTP …"). */
 const STEP_FIELD_WORDS = { 'target.pctFtp': '% FTP', 'target.zone': 'Zone', 'target.hrZone': 'HR zone', 'target.rpe': 'RPE',
@@ -1891,21 +2187,57 @@ function stepError(msg) {
   return (where + ': ' + (field ? field + ' ' : '') + m[4].replace(/^:\s*/, '')).trim()
     .replace(/durationS/g, 'time').replace(/distanceM/g, 'distance');
 }
+/* The preview is redrawn in place: the sheet keeps its scroll, and a quick
+   edit's value keeps focus. An open quick edit isn't swept away — the
+   preview catches up once it closes. */
 function paintPreview() {
+  const d = state.editDraft;
   const box = document.querySelector('[data-we-preview]');
-  if (box) box.innerHTML = previewHtml(state.editDraft);
+  if (box && d) {
+    if (box.querySelector('.we-qi')) { d.previewDirty = true; return; }
+    d.previewDirty = false;
+    const scroller = document.querySelector('.we .wd-body'), sheet = document.querySelector('.we');
+    const keep = [scroller ? scroller.scrollTop : 0, sheet ? sheet.scrollTop : 0];
+    const a = document.activeElement;
+    const focusSel = (a && box.contains(a) && qeSelector(a)) || state.weQeFocus;
+    box.innerHTML = previewHtml(d);
+    if (scroller) scroller.scrollTop = keep[0];
+    if (sheet) sheet.scrollTop = keep[1];
+    qeDecorate();
+    const lost = !document.activeElement || document.activeElement === document.body;   // it was in the old preview
+    if (focusSel && lost) {
+      const el = box.querySelector(focusSel);
+      if (el && d.qe) el.focus({ preventScroll: true });
+    }
+    state.weQeFocus = null;
+  }
   weDecorate();
+  paintNote();
+}
+function paintNote() {
   const sum = document.querySelector('[data-we-total]');
   if (sum) sum.innerHTML = totalHtml(state.editDraft);
+  const note = document.querySelector('[data-we-note]');
+  if (note) note.innerHTML = noteHtml(state.editDraft);
 }
 function previewHtml(d) {
   const p = d.preview || {};
+  const stale = p.error || (d.sport === 'strength' && p.html && p.key !== stepsKey(d));
   return (p.error ? '<div class="we-err" role="alert">' + esc(p.error) + '</div>' : '')
-    + (p.html ? '<div class="we-graph' + (p.error ? ' stale' : '') + '">' + p.html + '</div>'
+    + (p.html ? '<div class="we-graph' + (stale ? ' stale' : '') + '">' + p.html + '</div>'
       : (d.steps.length ? '' : '<div class="we-empty">No steps yet. Add them to see the workout\'s shape here, on Today and in its detail view, and to send it to Garmin.</div>'));
+}
+/* What a quick edit just did (or why it didn't). */
+function noteHtml(d) {
+  const m = d && d.qeMsg;
+  if (!m) return '';
+  return '<span>' + esc(m.text) + '</span>' + (m.undo && d.qeUndo ? ' <button type="button" class="link-btn" data-we-act="qe-undo">Undo</button>' : '');
 }
 function totalHtml(d) {
   const p = d.preview || {};
+  if (textStale(d)) {
+    return '<span>Text version is out of date</span> <button type="button" class="link-btn" data-we-act="regen-text">Regenerate</button>';
+  }
   if (!p.totalMinutes) return '';
   const same = String(d.durationMinutes) === String(p.totalMinutes);
   return '<span>' + (p.estimated ? '~' : '') + fmtDuration(p.totalMinutes) + ' in steps</span>'
@@ -2007,7 +2339,7 @@ function rouvyEditor(d) {
     + '<div class="we-rvgrp"><div class="wd-kick">Route</div>' + d.rv.routes.map((r, i) => row('route', i, r)).join('')
       + (canRoute ? addBtn('route', 'Add route') : '') + form('route') + '<div class="we-hint">' + routeHint + '</div></div></section>';
 }
-function draftFor(w, date, mode) {
+function draftBase(w, date, mode) {
   const sport = w.sport || 'run';
   const dist = workoutDistance(w, sport);
   /* A duplicate keeps the fields the form doesn't show (Rouvy tags, a
@@ -2018,7 +2350,13 @@ function draftFor(w, date, mode) {
     distance: dist, distanceOrig: dist, sportOrig: sport, primaryZone: w.primaryZone || '', startTime: w.startTime || '',
     description: w.description || '', keyTargets: w.keyTargets || '', cues: w.cues || '', purpose: w.purpose || '',
     tags: Array.isArray(w.tags) ? w.tags.slice() : [], tagInput: '', rv: rouvyDraft(w.rouvy), rvForm: null, humanReadable: w.humanReadable || '', extra,
-    steps: (w.steps || []).map(s => stepToUI(s, sport)), preview: null };
+    steps: (w.steps || []).map(s => stepToUI(s, sport)), preview: null,
+    builderOpen: false, qe: false, qeMsg: null, qeUndo: null, textMode: null, canon: null, textKey: null };
+}
+function draftFor(w, date, mode) {
+  const d = draftBase(w, date, mode);
+  d.textKey = stepsKey(d);        // the steps its text version was written for
+  return d;
 }
 const EDIT_TITLES = { add:'Add workout', duplicate:'Duplicate workout', edit:'Edit workout' };
 const EDIT_SAVE_LABELS = { add:'Add workout', duplicate:'Create copy', edit:'Save' };
@@ -2131,15 +2469,35 @@ function stepsBuilder(d) {
       rows += d.sport === 'strength' ? strengthRow(u, String(i), ++n) : enduranceRow(u, String(i), ++n, d.sport, n >= total - 1);
     }
   });
-  const add = d.sport === 'strength'
-    ? '<button type="button" class="btn btn-secondary" data-we-act="add-exercise">+ Exercise</button><button type="button" class="btn btn-secondary" data-we-act="add-rest">+ Rest</button>'
-    : '<button type="button" class="btn btn-secondary" data-we-act="add-step">+ Step</button><button type="button" class="btn btn-secondary" data-we-act="add-repeat">+ Repeat</button>';
+  if (d.sport === 'strength') {
+    // Preview first: the row-by-row builder is closed once there are steps
+    // (open while there are none, or when an error names a row).
+    const open = builderOpen(d);
+    return '<div class="we-add"><button type="button" class="btn btn-secondary" data-we-act="add-exercise">+ Exercise</button>'
+      + '<button type="button" class="btn btn-secondary" data-we-act="add-rest">+ Rest</button>'
+      + (d.steps.length ? '<button type="button" class="link-btn we-btog" data-we-act="toggle-builder" aria-controls="we-builder" aria-expanded="' + open + '">'
+        + 'Step builder' + icon(open ? 'caretUp' : 'caretDown', 12) + '</button>' : '') + '</div>'
+      + '<div class="we-builder" id="we-builder" data-we-builder' + (open ? '' : ' hidden') + '>' + (open ? '<div class="we-steps">' + rows + '</div>' : '') + '</div>';
+  }
+  const add = '<button type="button" class="btn btn-secondary" data-we-act="add-step">+ Step</button><button type="button" class="btn btn-secondary" data-we-act="add-repeat">+ Repeat</button>';
   return '<div class="we-steps">' + rows + '</div><div class="we-add">' + add + '</div>';
+}
+/* Redraw just the strength builder's rows (a quick edit changed the draft). */
+function paintBuilder() {
+  const d = state.editDraft;
+  const box = document.querySelector('[data-we-builder]');
+  if (!d || !box) return render();
+  if (!builderOpen(d)) { box.hidden = true; box.innerHTML = ''; return; }
+  const tmp = document.createElement('div');
+  tmp.innerHTML = stepsBuilder(d);
+  const fresh = tmp.querySelector('[data-we-builder]');
+  box.hidden = false;
+  box.innerHTML = fresh ? fresh.innerHTML : '';
 }
 function editModal() {
   if (!state.editId || !state.editDraft) return '';
   const d = state.editDraft;
-  if (state.weFor !== d) { state.weFor = d; state.weSel = null; state.weShape = null; }   // a new editor starts unselected
+  if (state.weFor !== d) { state.weFor = d; state.weSel = null; state.weShape = null; state.weQeFocus = null; }   // a new editor starts unselected
   const field = (label, key, attrs) => '<div class="field"><label for="we-' + key + '">' + label + '</label><input class="input" id="we-' + key + '" data-edit-field="' + key + '" value="' + esc(d[key]) + '" ' + (attrs || 'type="text"') + '></div>';
   const area = (label, key, rows, attrs) => '<div class="field"><label for="we-' + key + '">' + label + '</label><textarea class="input" id="we-' + key + '" rows="' + rows + '" data-edit-field="' + key + '" ' + (attrs || '') + '>' + esc(d[key]) + '</textarea></div>';
   const sportSel = '<div class="field"><label for="we-sport">Sport</label><select class="input" id="we-sport" data-edit-field="sport">'
@@ -2151,24 +2509,27 @@ function editModal() {
   const stepSport = STEP_SPORTS.includes(d.sport);
   const exercises = d.sport === 'strength' ? '<datalist id="we-exercises">' + COMMON_EXERCISES.map(x => '<option value="' + x + '">').join('') + '</datalist>' : '';
   return '<div class="wd-overlay we-overlay"><div class="wd-scrim" data-act="cancel-edit"></div>'
-    + '<div class="wd-panel" role="dialog" aria-modal="true" aria-labelledby="we-title"><div class="wd we">'
+    + '<div class="wd-panel" role="dialog" aria-modal="true" aria-label="' + esc(EDIT_TITLES[d.mode]) + '"><div class="wd we">'
     + '<div class="wd-grab" aria-hidden="true"><span></span></div>'
     + '<header class="wd-head"><span class="wd-bar-c" style="background:' + color + '"></span>'
       + '<div class="wd-titles"><div class="wd-kick">' + esc(EDIT_TITLES[d.mode]) + (d.date ? ' · ' + esc(dayMonth(d.date)) : '') + '</div>'
-        + '<h2 class="wd-title" id="we-title">' + esc(d.name || 'New workout') + '</h2></div>'
+        + '<h2 class="wd-title" id="we-title"><input class="we-name" id="we-name" data-edit-field="name" type="text" maxlength="80" required'
+          + ' value="' + esc(d.name) + '" placeholder="Workout name" aria-label="Workout name"></h2></div>'
       + '<div class="wd-headacts">' + cancel + save + '</div>'
       + '<button type="button" class="wd-btn wd-ib wd-plain wd-close" data-act="cancel-edit" aria-label="Close">' + icon('x') + '</button></header>'
     + '<div class="wd-body">'
       + '<div class="wd-main">'
         + '<section class="wd-card we-struct" aria-label="Structure"><div class="wd-cardhead"><h3 class="wd-h">' + (d.sport === 'strength' ? 'Exercises' : 'Structure') + '</h3>'
-          + '<span class="wd-muted we-total" data-we-total>' + totalHtml(d) + '</span></div>'
-          + (stepSport ? '<div data-we-preview>' + previewHtml(d) + '</div>' : '')
+          + '<span class="wd-muted we-total" data-we-total>' + totalHtml(d) + '</span>'
+          + (d.sport === 'strength' && d.steps.length ? '<button type="button" class="wd-btn we-qebtn" data-we-act="toggle-qe" aria-pressed="' + !!d.qe + '"'
+            + ' title="Tap a value to change it. With this off, double-click one.">' + icon('pencil', 14) + 'Quick edit</button>' : '') + '</div>'
+          + (stepSport ? '<div class="we-pv' + (d.qe ? ' we-qe' : '') + '" data-we-preview>' + previewHtml(d) + '</div>' : '')
+          + (d.sport === 'strength' ? '<div class="we-note" data-we-note role="status">' + noteHtml(d) + '</div>' : '')
           + stepsBuilder(d) + exercises + '</section>'
         + (stepSport ? '' : '<section class="wd-card">' + area('Workout (text)', 'humanReadable', 10) + '</section>')
       + '</div>'
       + '<aside class="wd-side">'
         + '<section class="wd-card we-form" aria-label="Details">'
-          + field('Name', 'name', 'type="text" maxlength="80" required')
           + grid(sportSel, field('Type', 'type', 'type="text" placeholder="e.g. endurance"'))
           + grid(field('Date', 'date', 'type="date"'), field('Start time', 'startTime', 'type="time" title="Blank uses the weekly schedule in Settings"'))
           + grid(field('Duration (min)', 'durationMinutes', 'type="number" min="0" step="1"'), field('Distance (' + distanceUnit(d.sport) + ')', 'distance', 'type="number" min="0" step="any"'))
@@ -2312,7 +2673,21 @@ function stepAction(act, path) {
 function editorAction(act) {
   const d = state.editDraft;
   if (act === 'use-total') { d.durationMinutes = String(d.preview.totalMinutes); render(); return; }
-  d.steps.push(newStep(d.sport, act.replace('add-', '')));
+  if (act === 'toggle-builder') { d.builderOpen = !builderOpen(d); return render(); }
+  if (act === 'toggle-qe') { d.qe = !d.qe; if (!d.qe) d.qeMsg = null; return render(); }
+  if (act === 'regen-text') { regenText(d); return; }
+  if (act === 'qe-undo') {
+    if (d.qeUndo) { d.steps = JSON.parse(d.qeUndo); d.qeUndo = null; d.qeMsg = null; render(); schedulePreview(true); }
+    return;
+  }
+  const step = newStep(d.sport, act.replace('add-', ''));
+  if (step.kind === 'exercise') {
+    // A new exercise is in the unit the one before it uses.
+    const prev = d.steps.slice().reverse().find(u => u.kind === 'exercise');
+    if (prev && prev.unit) step.unit = prev.unit;
+  }
+  d.steps.push(step);
+  if (d.sport === 'strength') d.builderOpen = true;   // a new row is filled in there
   render();
   schedulePreview(true);
   const rows = document.querySelectorAll('.we-steps .we-row');
@@ -2337,7 +2712,9 @@ function render() {
   const keep = { body: scroller ? scroller.scrollTop : 0, sheet: sheet ? sheet.scrollTop : 0 };
   const a = document.activeElement;
   const focusSel = a && a.getAttribute && (a.getAttribute('data-sk') ? '[data-step="' + a.getAttribute('data-step') + '"][data-sk="' + a.getAttribute('data-sk') + '"]'
-    : a.getAttribute('data-edit-field') ? '[data-edit-field="' + a.getAttribute('data-edit-field') + '"]' : null);
+    : a.getAttribute('data-edit-field') ? '[data-edit-field="' + a.getAttribute('data-edit-field') + '"]'
+    : a.getAttribute('data-qe') ? qeSelector(a)
+    : a.getAttribute('data-we-act') ? '[data-we-act="' + a.getAttribute('data-we-act') + '"]' : null);
   document.getElementById('app').innerHTML =
     '<div class="scroller"><div class="content-wrap">' + body + '</div></div>' + editModal()
     + (state.saving ? '<div class="saving-pill">Saving…</div>' : '');
@@ -2346,8 +2723,8 @@ function render() {
   const sheet2 = document.querySelector('.we');
   if (sheet2) sheet2.scrollTop = keep.sheet;
   document.documentElement.classList.toggle('wd-lock', !!state.editId);
+  if (state.editDraft) { qeDecorate(); weDecorate(); }    // before focus: quick-edit values become focusable here
   if (focusSel && state.editId) { const el = document.querySelector(focusSel); if (el) el.focus({ preventScroll: true }); }
-  if (state.editDraft) weDecorate();
   pinSyncLog();
 }
 
@@ -2412,6 +2789,10 @@ document.getElementById('app').addEventListener('click', e => {
   }
 
   if (state.editDraft) {
+    const qeAct = e.target.closest('[data-we-preview] [data-qe-act]');
+    if (qeAct) return qeGroupAction(qeAct);
+    const qv = e.target.closest('[data-we-preview] [data-qe]');
+    if (qv && state.editDraft.qe) return qeOpen(qv);
     const shapeBtn = e.target.closest('[data-we-shape]');
     const opt = e.target.closest('[data-we-ramp]');
     const bar = e.target.closest('.we-graph .wd-bar');
@@ -2573,14 +2954,26 @@ document.getElementById('app').addEventListener('click', e => {
   if (a === 'cancel-edit') return cancelEdit();
   if (a === 'save-edit') {
     const d = state.editDraft;
-    if (!state.editId || !d || state.saving) return;
-    if (!d.name.trim()) { alert('Give the workout a name.'); return; }
+    if (!state.editId || !d || state.saving || d.syncing) return;
+    if (!d.name.trim()) { alert('Give the workout a name.'); const n = document.getElementById('we-name'); if (n) n.focus(); return; }
     if (!d.date) { alert('Pick a date.'); return; }
-    const fields = draftToFields(d);
-    const op = d.mode !== 'edit'
-      ? { op: 'add_workout', date: d.date, workout: fields }
-      : { op: 'update_workout', workout_id: state.editId, fields: Object.assign(fields, { date: d.date }) };
-    return saveOps([op], () => { state.editId = null; state.editDraft = null; });
+    const id = state.editId;
+    d.syncing = true;
+    return syncTextNow(d).then(() => {
+      d.syncing = false;
+      if (state.editDraft !== d) return;
+      const fields = draftToFields(d);
+      const op = d.mode !== 'edit'
+        ? { op: 'add_workout', date: d.date, workout: fields }
+        : { op: 'update_workout', workout_id: id, fields: Object.assign(fields, { date: d.date }) };
+      return saveOps([op], () => { state.editId = null; state.editDraft = null; }, err => {
+        // A step the server won't take: say which row, in the open builder.
+        const at = String(err.message).indexOf('steps[');
+        if (at < 0 || !openBuilderFor(d, String(err.message).slice(at))) return false;
+        d.preview = Object.assign({}, d.preview, { error: stepError(String(err.message).slice(at)) });
+        return true;
+      });
+    });
   }
 });
 
@@ -2622,7 +3015,18 @@ document.getElementById('app').addEventListener('focusin', e => {
   const row = state.editDraft && e.target.closest && e.target.closest('[data-we-row]');
   if (row) weSelect(row.getAttribute('data-we-row'), false);
 });
+document.getElementById('app').addEventListener('dblclick', e => {
+  const qv = state.editDraft && e.target.closest && e.target.closest('[data-we-preview] [data-qe]');
+  if (!qv || e.target.closest('.we-qi')) return;
+  e.preventDefault();
+  if (window.getSelection) window.getSelection().removeAllRanges();
+  qeOpen(qv);
+});
 document.getElementById('app').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && state.editDraft && e.target.matches && e.target.matches('[data-we-preview] [data-qe][tabindex]')) {
+    e.preventDefault();
+    return qeOpen(e.target);
+  }
   if (e.key === 'Enter' && e.target.id === 'we-tagInput' && state.editDraft) { e.preventDefault(); addDraftTag(state.editDraft); render(); const i = document.getElementById('we-tagInput'); if (i) i.focus(); }
 });
 document.getElementById('app').addEventListener('input', e => {
@@ -2631,7 +3035,12 @@ document.getElementById('app').addEventListener('input', e => {
   const editField = e.target.getAttribute && e.target.getAttribute('data-edit-field');
   if (editField && state.editDraft) {
     state.editDraft[editField] = e.target.value;
-    if (editField === 'name') { const t = document.getElementById('we-title'); if (t) t.textContent = e.target.value || 'New workout'; }
+    if (editField === 'humanReadable') {
+      // Written by hand now: it stays as written, for the steps as they are.
+      state.editDraft.textMode = 'manual';
+      state.editDraft.textKey = stepsKey(state.editDraft);
+      paintNote();
+    }
   }
   if (e.target.hasAttribute && e.target.hasAttribute('data-step') && state.editDraft
       && !STEP_SHAPE_KEYS.includes(e.target.getAttribute('data-sk'))) editStepField(e.target, false);
@@ -2670,6 +3079,17 @@ document.getElementById('app').addEventListener('change', e => {
   }
   if (e.target.hasAttribute && e.target.hasAttribute('data-step') && state.editDraft) {
     if (STEP_SHAPE_KEYS.includes(e.target.getAttribute('data-sk'))) editStepField(e.target, true);
+    if (e.target.getAttribute('data-sk') === 'sets') {
+      // Per-set loads follow the new set count once it's typed.
+      const path = e.target.getAttribute('data-step'), u = stepAt(state.editDraft, path);
+      const n = parseInt(u && u.sets, 10);
+      if (u && u.kind === 'exercise' && n >= 1) {
+        resizeLoads(u, n);
+        const load = document.querySelector('[data-step="' + path + '"][data-sk="load"]');
+        if (load) load.value = u.load;
+        schedulePreview(true);
+      }
+    }
     return;
   }
   const editField = e.target.getAttribute && e.target.getAttribute('data-edit-field');
@@ -3196,7 +3616,38 @@ html { -webkit-tap-highlight-color: transparent; }
 .we-rephead .input { height:32px; min-height:32px; }
 .we-replbl { font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--color-accent-400); }
 .we-addin { align-self:flex-start; margin-left:16px; font-size:13px; color:var(--color-accent-400); }
-.we-add { display:flex; gap:8px; flex-wrap:wrap; }
+.we-add { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+/* Strength: preview first, quick edits in it, the builder behind a toggle. */
+.we-btog { margin-left:auto; display:inline-flex; align-items:center; gap:6px; min-height:44px; padding:0 4px;
+  color:var(--color-accent-400); text-decoration:none; }
+.we-builder[hidden] { display:none; }
+.we-name { width:100%; min-width:0; padding:2px 0; border:0; border-bottom:1px dashed transparent; border-radius:0;
+  background:transparent; color:inherit; font:inherit; }
+.we-name:hover { border-bottom-color:var(--color-neutral-600); }
+.we-name:focus { outline:none; border-bottom-color:var(--color-accent); }
+.we-name::placeholder { color:var(--color-neutral-500); }
+.we-struct > .wd-cardhead { align-items:center; gap:10px; flex-wrap:wrap; }
+.we-qebtn { margin-left:auto; min-height:44px; }
+.we-qebtn[aria-pressed="true"] { background:color-mix(in srgb, var(--color-accent) 18%, transparent); box-shadow:inset 0 0 0 1px var(--color-accent); }
+.we-note { font-size:13px; color:var(--color-neutral-400); }
+.we-note:empty { display:none; }
+.we-pv .wd-qv { border-radius:6px; font-variant-numeric:tabular-nums; }
+.we-pv:not(.we-qe) .wd-qv:hover { cursor:text; box-shadow:0 1px 0 0 var(--color-neutral-600); }
+.we-qe .wd-srow { min-height:48px; }
+.we-qe .wd-qv { display:inline-flex; align-items:center; justify-self:start; min-height:34px; padding:0 8px; margin-left:-8px; cursor:pointer;
+  background:color-mix(in srgb, var(--color-accent) 10%, transparent); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 40%, transparent); }
+.we-qe .wd-sx.wd-qv { justify-self:end; margin-left:0; }
+.we-qe .wd-qv:hover { background:color-mix(in srgb, var(--color-accent) 18%, transparent); }
+.we-pv .wd-qv:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+.we-pv .wd-qv.pending { opacity:.6; }
+.we-pv .wd-qv.editing { padding:0; margin-left:0; background:none; box-shadow:none; }
+.we-qi { width:auto; min-width:4ch; max-width:9ch; height:34px; padding:0 8px; border:1px solid var(--color-accent); border-radius:6px;
+  background:var(--color-bg); color:var(--color-text); font:inherit; font-size:15px; }
+.we-qe .wd-extools { display:flex; gap:2px; margin-left:4px; }
+.wd-exbtn { width:44px; height:44px; display:grid; place-items:center; padding:0; border:0; border-radius:8px; background:none;
+  color:var(--color-neutral-400); cursor:pointer; }
+.wd-exbtn:hover { color:var(--color-text); background:color-mix(in srgb, var(--color-text) 8%, transparent); }
+.wd-exbtn:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
 .we-text .field label:empty { display:none; }
 .we-text textarea { font-family:inherit; font-size:13px; line-height:1.6; margin-top:8px; }
 .we-hint { margin-top:8px; font-size:12px; color:var(--color-neutral-500); }
