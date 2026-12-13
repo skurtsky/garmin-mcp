@@ -424,3 +424,24 @@ def test_swipe_handlers_are_bound_to_the_right_targets(plan):
     page = dashboard.render_dashboard_html({"date": "2026-09-17", "plan": None})
     assert page.index("window.sheetDrag = {") < page.index("window.sheetDrag.bind(modal")
     assert "window.sheetDrag = {" in TestClient(training_plan.create_app()).get("/training-plan").text
+
+
+# ── shoe ──────────────────────────────────────────────────────────────────────
+
+def test_shoe_persists_through_amend_and_shows_above_purpose(plan):
+    plan_service.apply_operations(PLAN_ID, [{"op": "update_workout", "workout_id": "w1-thu-bike", "fields": {
+        **NOTES_FIELDS, "shoe": "Novablast 5 (alt: EVO <SL>)"}}], "test", "shoe")
+    stored = plan_doc.find_workout(plan_service.require_plan(PLAN_ID)["plan"], "w1-thu-bike")[2]
+    assert stored["shoe"] == "Novablast 5 (alt: EVO <SL>)"
+    html = _view("w1-thu-bike")["html"]
+    assert 'aria-label="Shoe"' in html and "Novablast 5 (alt: EVO &lt;SL&gt;)" in html
+    assert html.index('aria-label="Shoe"') < html.index('aria-label="Purpose"') < html.index('aria-label="Coach notes"')
+    view = plan_service._workout_view(stored, {"date": "2026-09-17"}, {}, False)
+    assert view["shoe"] == "Novablast 5 (alt: EVO <SL>)"
+
+
+def test_workout_without_shoe_is_unchanged(plan):
+    stored = plan_doc.find_workout(plan_service.require_plan(PLAN_ID)["plan"], "w1-thu-bike")[2]
+    assert "shoe" not in stored
+    assert "Shoe" not in _view("w1-thu-bike")["html"].replace("Shoe-", "")
+    assert "shoe" not in plan_service._workout_view(stored, {"date": "2026-09-17"}, {}, True)

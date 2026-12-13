@@ -718,7 +718,9 @@ def amend_training_plan(operations: list[dict], reason: str, plan_id: Optional[s
     `cues` (≤ 200), `purpose` (one line on why the session is in the plan,
     ≤ 240), `purposeMet` (true/false once reviewed — the viewer shows a
     green "Purpose met" / red "Not met" badge, amber "Pending" while it is
-    unset; it needs a purpose; null clears it) and `tags` (up to 8 short
+    unset; it needs a purpose; null clears it), `shoe` (optional free text,
+    e.g. "Novablast 5 (alt: EVO SL)"; shown above the purpose; null or ""
+    removes it) and `tags` (up to 8 short
     labels, ≤ 40 characters each, e.g. a coach or group name, the pool
     length "25m", an intensity label "AE2"; case-insensitive duplicates are
     dropped; null or [] removes them). Over-budget text is saved and returned
