@@ -539,7 +539,7 @@ def _clean_workout_fields(fields: dict, *, adding: bool, sport: str | None = Non
             if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0):
                 raise PlanError(f"{key} must be a non-negative number.")
             fields[key] = _tidy(value, 2) if value is not None else None
-    for key in ("name", "type", "description", "keyTargets", "humanReadable", "primaryZone", "purpose", "cues"):
+    for key in ("name", "type", "description", "keyTargets", "humanReadable", "primaryZone", "purpose", "cues", "shoe"):
         if key in fields and fields[key] is not None and not isinstance(fields[key], str):
             raise PlanError(f"{key} must be text.")
     if "rouvy" in fields:

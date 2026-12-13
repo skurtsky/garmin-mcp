@@ -542,3 +542,26 @@ def test_zone_ranges_are_contiguous_and_paces_do_not_overlap():
         spans = sorted(_pace_secs(r["pace"]) for r in plan_doc.zone_rows(plan, sport))
         for (_, hi), (lo, _) in zip(spans, spans[1:]):
             assert hi < lo, (sport, spans)
+
+
+# ── shoe (optional free text on a workout) ───────────────────────────────────
+
+SHOE = "Novablast 5 (alt: EVO SL)"
+
+
+def test_shoe_round_trips_through_add_and_update_workout():
+    plan, _, _ = _apply(sample_plan(), {"op": "add_workout", "date": "2026-09-16", "workout": {
+        "sport": "run", "name": "Easy", "shoe": SHOE}})
+    assert plan_doc.find_workout(plan, "w1-wed-run")[2]["shoe"] == SHOE
+    plan, _, _ = _apply(plan, {"op": "update_workout", "workout_id": "w1-wed-run", "fields": {"shoe": "EVO SL"}})
+    assert plan_doc.find_workout(plan, "w1-wed-run")[2]["shoe"] == "EVO SL"
+    plan, _, _ = _apply(plan, {"op": "update_workout", "workout_id": "w1-wed-run", "fields": {"shoe": None}})
+    assert "shoe" not in plan_doc.find_workout(plan, "w1-wed-run")[2]
+
+
+def test_shoe_must_be_text_and_absent_workouts_are_untouched():
+    with pytest.raises(PlanError, match="shoe"):
+        _apply(sample_plan(), {"op": "update_workout", "workout_id": "w1-mon-swim", "fields": {"shoe": 5}})
+    plan, _, _ = _apply(sample_plan(), {"op": "update_workout", "workout_id": "w1-mon-swim", "fields": {"name": "X"}})
+    assert "shoe" not in plan_doc.find_workout(plan, "w1-mon-swim")[2]
+    assert "shoe" not in plan_doc.find_workout(plan_doc.normalize_plan(sample_plan()), "w1-mon-swim")[2]

@@ -694,6 +694,10 @@ def _notes_cards(w: dict, after_notes: str = "") -> str:
     """The side column's coach cards: notes (summary, key targets, cues), the
     purpose with its verdict, and the coach's dated review comments."""
     out = ""
+    shoe = (w.get("shoe") or "").strip() if isinstance(w.get("shoe"), str) else ""
+    if shoe:
+        out += ('<section class="wd-card wd-shoe" aria-label="Shoe"><h3 class="wd-h">Shoe</h3>'
+                f'<p>{_e(shoe)}</p></section>')
     purpose = (w.get("purpose") or "").strip()
     if purpose:
         pending_note = ('<small class="wd-purpose-sub" style="display:block;margin-top:4px;color:var(--color-neutral-500)">'
@@ -1083,7 +1087,7 @@ html[data-theme=light] .wd-skipind, html[data-theme=light] .wd-skipchip { color:
 .wd-notes { display:flex; flex-direction:column; gap:8px; }
 .wd-tag { border-radius:999px; padding:3px 12px; background:var(--color-neutral-800); box-shadow:none; color:var(--color-text); }
 .wd-notes .wd-kick { margin-top:4px; }
-.wd-purpose p, .wd-rev-text { margin:0; font-size:14px; }
+.wd-shoe p, .wd-purpose p, .wd-rev-text { margin:0; font-size:14px; }
 .wd-purpose-head { margin-bottom:10px; align-items:center; justify-content:space-between; }
 .wd-badge-mcp { background:var(--color-accent-2-800, #423e5d); color:var(--color-accent-2-100, #f5f4ff); font-size:11px; padding:3px 10px; border-radius:6px; }
 .wd-review { display:flex; flex-direction:column; gap:14px; }
@@ -1187,9 +1191,9 @@ html[data-theme=light] .wd-skipind, html[data-theme=light] .wd-skipchip { color:
   .wd-chip { flex:0 0 auto; }
   .wd-body { padding:16px 16px 20px; gap:14px; }
   .wd-main, .wd-side { gap:14px; }
-  /* One column: purpose, coach notes, structure, steps, then the Rouvy links. */
+  /* One column: shoe, purpose, coach notes, structure, steps, then the Rouvy links. */
   .wd-main, .wd-side { display:contents; }
-  .wd-purpose { order:1; } .wd-notes { order:2; }
+  .wd-shoe { order:0; } .wd-purpose { order:1; } .wd-notes { order:2; }
   .wd-struct, .wd-strength, .wd-plan { order:3; } .wd-steps, .wd-textcard { order:4; }
   .wd-rouvy { order:5; } .wd-review { order:6; } .wd-zones { order:7; } .wd-orig { order:8; } .wd-watch { order:9; }
   .wd-card { padding:14px; }
