@@ -20,6 +20,7 @@ from tools.activities import (
     upload_activity_fit as _upload_activity_fit,
     delete_activity as _delete_activity,
     rename_activity as _rename_activity,
+    set_activity_type as _set_activity_type,
     get_activity_summary,
     get_weekly_summary,
     get_swim_records,
@@ -279,6 +280,20 @@ def rename_activity(activity_id: int, name: str) -> dict:
         name: New activity name
     """
     return _rename_activity(activity_id, name)
+
+
+@mcp.tool()
+def set_activity_type(activity_id: int, type_key: str) -> dict:
+    """
+    Change a Garmin activity's type. Returns activity_id, the resulting
+    type_key, type_id and parent_type_id (re-read from Garmin) and updated=true.
+    Errors for an unknown type key, an unknown activity or a failed update.
+
+    Args:
+        activity_id: Garmin activity ID (get from recent_activities)
+        type_key: Garmin activity type key, e.g. "bouldering"
+    """
+    return _set_activity_type(activity_id, type_key)
 
 
 @mcp.tool()

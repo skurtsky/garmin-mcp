@@ -1473,3 +1473,49 @@ def rename_activity(activity_id: int, name: str) -> dict:
             raise ValueError(f"No activity found with id {activity_id}.") from e
         raise ValueError(f"Failed to rename activity {activity_id}: {msg}") from e
     return {"activity_id": activity_id, "name": name, "renamed": True}
+
+
+def set_activity_type(activity_id: int, type_key: str) -> dict:
+    """Change an activity's type on Garmin Connect (e.g. "bouldering").
+
+    Raises ValueError for a blank or unknown type key, an unknown activity or
+    a failed update.
+    """
+    if not type_key or not type_key.strip():
+        raise ValueError("type_key is empty; provide the new activity type key.")
+    client = get_client()
+    try:
+        types = client.get_activity_types() or []
+        match = next((t for t in types if t.get("typeKey") == type_key), None)
+        if match is None:
+            wanted = type_key.strip().lower()
+            match = next(
+                (t for t in types if str(t.get("typeKey", "")).lower() == wanted),
+                None,
+            )
+        if match is None:
+            raise LookupError(f"Unknown activity type key {type_key!r}.")
+        client.set_activity_type(
+            str(activity_id),
+            match["typeId"],
+            match["typeKey"],
+            match.get("parentTypeId"),
+        )
+        activity = client.get_activity(str(activity_id))
+    except LookupError as e:
+        raise ValueError(str(e)) from e
+    except Exception as e:
+        msg = str(e)
+        if "404" in msg or "not found" in msg.lower():
+            raise ValueError(f"No activity found with id {activity_id}.") from e
+        raise ValueError(
+            f"Failed to set activity type for activity {activity_id}: {msg}"
+        ) from e
+    result = (activity or {}).get("activityType") or {}
+    return {
+        "activity_id": activity_id,
+        "type_key": result.get("typeKey"),
+        "type_id": result.get("typeId"),
+        "parent_type_id": result.get("parentTypeId"),
+        "updated": True,
+    }
