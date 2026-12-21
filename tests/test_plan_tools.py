@@ -132,7 +132,7 @@ def test_link_garmin_workout_shows_in_the_overview(plan):
     assert linked["garminWorkoutId"] == 555 and linked["garminScheduledDate"] == "2026-09-22"
 
     week = plan_tools.get_training_plan(week_number=2)["weeks"][0]
-    run = week["days"][0]["workouts"][0]
+    run = next(d for d in week["days"] if d["date"] == "2026-09-22")["workouts"][0]
     assert run["garminWorkoutId"] == 555
 
     cleared = plan_tools.link_plan_workout_to_garmin("w2-tue-run", None)
@@ -441,3 +441,10 @@ def test_the_skip_reason_goes_when_the_skip_does(plan):
 
     assert "skipReason" not in result and result["notes"] == "Felt strong"
     assert plan.get_workout_states("test-block-2026")["w1-thu-bike"]["skip_reason"] is None
+
+
+def test_overview_lists_every_day_of_a_week(plan):
+    week = plan_tools.get_training_plan(week_number=1)["weeks"][0]
+    assert [d["date"] for d in week["days"]] == [f"2026-09-{n}" for n in range(14, 21)]
+    empty = [d for d in week["days"] if not d["workouts"]]
+    assert empty and all(set(d) == {"date", "dayOfWeek", "workouts"} for d in empty)

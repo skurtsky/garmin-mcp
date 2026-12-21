@@ -267,7 +267,7 @@ def test_workout_start_time_edit(client, fake_db):
 
     r = client.post("/training-plan/api/operations", params=TOKEN, json=ops)
     assert r.status_code == 200
-    bike = r.json()["plan"]["weeks"][0]["days"][2]["workouts"][0]
+    bike = next(d for d in r.json()["plan"]["weeks"][0]["days"] if d["date"] == "2026-09-17")["workouts"][0]
     assert bike["startTime"] == "07:15"
 
     bad = {"operations": [{"op": "update_workout", "workout_id": "w1-thu-bike", "fields": {"startTime": "soon"}}]}
@@ -275,7 +275,7 @@ def test_workout_start_time_edit(client, fake_db):
 
     cleared = {"operations": [{"op": "update_workout", "workout_id": "w1-thu-bike", "fields": {"startTime": None}}]}
     r = client.post("/training-plan/api/operations", params=TOKEN, json=cleared)
-    assert "startTime" not in r.json()["plan"]["weeks"][0]["days"][2]["workouts"][0]
+    assert "startTime" not in next(d for d in r.json()["plan"]["weeks"][0]["days"] if d["date"] == "2026-09-17")["workouts"][0]
 
 
 def test_upload_warns_about_a_bad_start_time():

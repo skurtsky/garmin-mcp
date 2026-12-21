@@ -565,3 +565,18 @@ def test_shoe_must_be_text_and_absent_workouts_are_untouched():
     plan, _, _ = _apply(sample_plan(), {"op": "update_workout", "workout_id": "w1-mon-swim", "fields": {"name": "X"}})
     assert "shoe" not in plan_doc.find_workout(plan, "w1-mon-swim")[2]
     assert "shoe" not in plan_doc.find_workout(plan_doc.normalize_plan(sample_plan()), "w1-mon-swim")[2]
+
+
+def test_with_full_weeks_synthesizes_missing_days():
+    plan = sample_plan()
+    week = plan["weeks"][0]
+    week["days"] = [d for d in week["days"] if d["date"] != "2026-09-17"]   # Thursday has no entry
+    assert len(week["days"]) < 7
+
+    full = plan_doc.with_full_weeks(plan)
+
+    days = full["weeks"][0]["days"]
+    assert [d["date"] for d in days] == [f"2026-09-{n}" for n in range(14, 21)]
+    assert days[3] == {"date": "2026-09-17", "dayOfWeek": "Thursday", "workouts": []}
+    assert all(len(w["days"]) == 7 for w in full["weeks"][:1])
+    assert len(plan["weeks"][0]["days"]) < 7     # the stored document is not modified

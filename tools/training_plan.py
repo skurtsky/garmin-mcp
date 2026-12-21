@@ -199,7 +199,7 @@ def render_viewer_html(row: dict, token: str | None = None, goal_future=None, tz
         server = {**payload.result(), "goalRace": goal.result(), "timezone": tz.result(),
                   "seasonChoice": season.result()}
     page = page.replace("__PLAN_SERVER_JSON__", _json_for_script(server))
-    page = page.replace("__PLAN_JSON__", _json_for_script(row["plan"]))
+    page = page.replace("__PLAN_JSON__", _json_for_script(plan_doc.with_full_weeks(row["plan"])))
     athlete = (row["plan"].get("meta") or {}).get("athlete")
     # The shared workout detail view (tools/workout_detail.py).
     from tools.workout_detail import WD_CSS, WD_JS
@@ -598,7 +598,7 @@ def _api_error(exc) -> JSONResponse:
 
 
 def _plan_response(row: dict, extra: dict | None = None) -> JSONResponse:
-    return JSONResponse({"plan": row["plan"], **plan_service.view_payload(row), **(extra or {})},
+    return JSONResponse({"plan": plan_doc.with_full_weeks(row["plan"]), **plan_service.view_payload(row), **(extra or {})},
                         headers=_NO_STORE)
 
 

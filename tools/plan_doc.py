@@ -24,7 +24,7 @@ use.
 """
 import copy
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from tools.local_time import local_today
 
 # Plan ids end up in URLs and as a primary key — keep them to safe characters.
@@ -333,6 +333,33 @@ def week_summary(week: dict) -> dict:
             entry["km"] = _tidy(row["km"], 1)
         out[sport] = entry
     return {"totalHours": _tidy(total_min / 60, 2), "bySport": out}
+
+
+def with_full_weeks(plan: dict) -> dict:
+    """A read view of the plan in which every week lists all its dates,
+    startDate..endDate inclusive, sorted. Stored weeks only carry ``days[]``
+    entries for dates that have workouts; the missing ones come back as empty
+    days. Returns a copy — the stored document is never changed."""
+    weeks = []
+    for week in plan.get("weeks") or []:
+        try:
+            start, end = parse_date(week.get("startDate")), parse_date(week.get("endDate"))
+        except PlanError:
+            weeks.append(week)
+            continue
+        have = {str(d.get("date"))[:10] for d in week.get("days") or [] if isinstance(d, dict)}
+        extra = []
+        day = start
+        while day <= end:
+            if day.isoformat() not in have:
+                extra.append({"date": day.isoformat(), "dayOfWeek": _DOW[day.weekday()], "workouts": []})
+            day += timedelta(days=1)
+        if not extra:
+            weeks.append(week)
+            continue
+        days = [d for d in week.get("days") or [] if isinstance(d, dict)] + extra
+        weeks.append({**week, "days": sorted(days, key=lambda d: str(d.get("date")))})
+    return {**plan, "weeks": weeks}
 
 
 def normalize_plan(plan: dict) -> dict:
