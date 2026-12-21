@@ -1270,7 +1270,7 @@ def plan_overview(plan_id: str | None = None, week_number: int | None = None,
     plan-level read.
     """
     row = require_plan(plan_id)
-    plan = row["plan"]
+    plan = plan_doc.with_full_weeks(row["plan"])
     today = today or local_today()
     states = workout_states(row, today)
 
