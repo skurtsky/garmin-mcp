@@ -79,6 +79,7 @@ class FakePlanDB:
         self.season_races = {}  # id -> race row
         self.plan_seasons = {}  # plan id -> season id
         self.reviews = {}      # (workout_id, activity_id) -> pending_activity_reviews row
+        self.metrics = {}      # metric_date (YYYY-MM-DD) -> daily_metrics row
         self._clock = datetime(2026, 9, 25, 12, tzinfo=timezone.utc)
 
     def _now(self):
@@ -248,6 +249,15 @@ class FakePlanDB:
         }
         return self.activities[garmin_id]
 
+    def add_metrics(self, day, sleep_score=None, sleep_data=None, **fields):
+        """A synced daily_metrics row for ``day``."""
+        self.metrics[day] = {"metric_date": day, "sleep_score": sleep_score,
+                             "sleep_data": copy.deepcopy(sleep_data), **fields}
+        return self.metrics[day]
+
+    def get_today_metrics(self, date_str):
+        return copy.deepcopy(self.metrics.get(date_str))
+
     def get_calendar_settings(self):
         return copy.deepcopy(self.calendar)
 
@@ -403,7 +413,7 @@ PATCHED = [
     "list_seasons", "get_season", "save_season", "save_season_race", "delete_season_race",
     "set_plan_season", "get_plan_seasons", "get_active_plan_goal_race",
     "get_workout_activity_check", "add_pending_activity_reviews", "list_pending_activity_reviews",
-    "ack_activity_review",
+    "ack_activity_review", "get_today_metrics",
 ]
 
 

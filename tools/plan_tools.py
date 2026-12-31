@@ -11,7 +11,7 @@ from tools.local_time import local_today
 
 from fastmcp.exceptions import ToolError
 
-from tools import activity_reviews, plan_service, season_tools
+from tools import activity_reviews, plan_service, season_tools, training_summary
 from tools.plan_doc import PlanError
 from tools.plan_service import PlanStorageUnavailable
 
@@ -82,6 +82,16 @@ def complete_plan_workout(workout_id=None, activity_id=None, activity_date=None,
 @_tool_errors
 def activity_for_workout(date: str, workout_id: str, plan_id=None) -> dict:
     return activity_reviews.activity_for_workout(date, workout_id, plan_id)
+
+
+@_tool_errors
+def weekly_training_summary(week_start: str, plan_id=None) -> dict:
+    return training_summary.weekly_training_summary(week_start, plan_id)
+
+
+@_tool_errors
+def brief_context(date: str, plan_id=None) -> dict:
+    return training_summary.brief_context(date, plan_id)
 
 
 @_tool_errors
