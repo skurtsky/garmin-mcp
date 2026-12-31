@@ -954,6 +954,44 @@ def activity_for_workout(date: str, workout_id: str, plan_id: Optional[str] = No
 
 
 @mcp.tool()
+def weekly_training_summary(week_start: str, plan_id: Optional[str] = None) -> dict:
+    """
+    Plan-vs-actual totals for one Monday–Sunday week, aggregates only (no
+    per-activity data). Returns {week_start, week_end, planned_sessions,
+    completed_sessions, planned_minutes, actual_minutes, by_sport,
+    distance_km, longest_ride, longest_run, missed, deltas}: by_sport has
+    bike / run / swim / strength / other, each with planned and completed
+    sessions and minutes, activity_minutes and distance_km; missed lists past
+    planned workouts neither completed nor skipped; deltas compares activity
+    minutes with the previous week. Use it for weekly reviews instead of
+    pulling every activity. Read-only.
+
+    Args:
+        week_start: The week's Monday, YYYY-MM-DD.
+        plan_id: Omit for the active plan.
+    """
+    return plan_tools.weekly_training_summary(week_start, plan_id)
+
+
+@mcp.tool()
+def brief_context(date: str, plan_id: Optional[str] = None) -> dict:
+    """
+    Everything a daily brief needs in one call: {date, planned_workouts,
+    sleep, trailing_7_days}. planned_workouts are that day's workouts with
+    id, name, sport, startTime, durationMinutes, completed and their target
+    fields; sleep is the night ending on date ({score, duration_minutes,
+    end}, or null when not synced); trailing_7_days totals activity minutes
+    by sport, sessions and planned/completed workouts for the 7 days before
+    date. Use it before writing a morning brief. Read-only.
+
+    Args:
+        date: YYYY-MM-DD of the brief.
+        plan_id: Omit for the active plan.
+    """
+    return plan_tools.brief_context(date, plan_id)
+
+
+@mcp.tool()
 def list_pending_activity_reviews() -> list:
     """
     New activities the sync matched to a planned workout that haven't been
