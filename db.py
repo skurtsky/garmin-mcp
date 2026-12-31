@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 from contextlib import contextmanager
+from datetime import date
 
 import psycopg
 from psycopg.rows import dict_row
@@ -299,6 +300,27 @@ DASHBOARD_HISTORY_SCHEMA = """
 """
 
 
+# Pending activity reviews (tools/activity_reviews.py): when a sync brings in a
+# new activity that matches a planned workout (same date and sport, not yet
+# completed or linked), a row is queued here so the assistant can review the
+# session. One row per (workout, activity) pair, ever — re-syncing never
+# queues it twice. Plan data is only read to find the match.
+PENDING_REVIEWS_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS pending_activity_reviews (
+        id               SERIAL PRIMARY KEY,
+        plan_id          TEXT NOT NULL,
+        workout_id       TEXT NOT NULL,
+        activity_id      BIGINT NOT NULL,
+        review_date      DATE NOT NULL,
+        created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+        acknowledged_at  TIMESTAMPTZ,
+        UNIQUE (workout_id, activity_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pending_activity_reviews_open
+        ON pending_activity_reviews (review_date) WHERE acknowledged_at IS NULL;
+"""
+
+
 def ensure_schema():
     """Create tables if they don't exist. Safe to call on every startup."""
     if not is_configured():
@@ -446,6 +468,7 @@ def ensure_schema():
             cur.execute(SEASON_SCHEMA)
             cur.execute(DASHBOARD_HISTORY_SCHEMA)
             cur.execute(SYNC_RUNS_SCHEMA)
+            cur.execute(PENDING_REVIEWS_SCHEMA)
     logger.info("Database schema verified")
 
 
@@ -1798,6 +1821,102 @@ def get_activity_brief(garmin_id: int) -> dict | None:
                 """SELECT garmin_id, activity_date, activity_type, name
                    FROM activities WHERE garmin_id = %s""",
                 (garmin_id,),
+            )
+            return cur.fetchone()
+
+
+# ── ACTIVITY REVIEW GATE ─────────────────────────────────────────────────────
+
+def get_workout_activity_check(workout_id: str, day: str, plan_id: str | None = None) -> dict | None:
+    """Everything activity_for_workout needs, in one statement: the workout's
+    plan id, sport and planned minutes, its completion state and linked
+    activity, and the brief (id, type, duration) of the activities on ``day``
+    that no workout in the plan has claimed yet. None when the plan (active by default) has no
+    workout with that id."""
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """WITH wk AS (
+                       SELECT p.id AS plan_id, w->>'sport' AS sport, w->'durationMinutes' AS planned_minutes
+                       FROM training_plans p,
+                            jsonb_array_elements(COALESCE(p.plan->'weeks', '[]'::jsonb)) AS weeks(wk),
+                            jsonb_array_elements(COALESCE(wk->'days', '[]'::jsonb)) AS days(d),
+                            jsonb_array_elements(COALESCE(d->'workouts', '[]'::jsonb)) AS ws(w)
+                       WHERE (CASE WHEN %(plan)s::text IS NULL THEN p.status = 'active'
+                                   ELSE p.id = %(plan)s END)
+                         AND w->>'id' = %(wid)s
+                       LIMIT 1
+                   )
+                   SELECT wk.plan_id, wk.sport, wk.planned_minutes,
+                          COALESCE(s.completed, FALSE) AS completed, s.activity_id,
+                          COALESCE((
+                              SELECT jsonb_agg(jsonb_build_object(
+                                         'garmin_id', a.garmin_id, 'activity_type', a.activity_type,
+                                         'duration_min', a.duration_min) ORDER BY a.garmin_id)
+                              FROM activities a
+                              WHERE a.activity_date >= %(d)s::date - 1
+                                AND a.activity_date < %(d)s::date + 2
+                                AND left(COALESCE(a.summary->>'date', a.activity_date::text), 10) = %(day)s::text
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM training_plan_workout_state x
+                                    WHERE x.plan_id = wk.plan_id AND x.activity_id = a.garmin_id)
+                          ), '[]'::jsonb) AS activities
+                   FROM wk
+                   LEFT JOIN training_plan_workout_state s
+                          ON s.plan_id = wk.plan_id AND s.workout_id = %(wid)s""",
+                {"wid": workout_id, "day": day, "d": date.fromisoformat(day), "plan": plan_id},
+            )
+            return cur.fetchone()
+
+
+_REVIEW_COLUMNS = ("plan_id, workout_id, activity_id, review_date::text AS date, "
+                   "created_at, acknowledged_at")
+
+
+def add_pending_activity_reviews(rows: list[dict]) -> list[dict]:
+    """Queue reviews ({plan_id, workout_id, activity_id, date}); a pair that
+    was ever queued before is left alone. Returns only the rows added."""
+    if not rows:
+        return []
+    added = []
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            for r in rows:
+                cur.execute(
+                    f"""INSERT INTO pending_activity_reviews (plan_id, workout_id, activity_id, review_date)
+                        VALUES (%s, %s, %s, %s)
+                        ON CONFLICT (workout_id, activity_id) DO NOTHING
+                        RETURNING {_REVIEW_COLUMNS}""",
+                    (r["plan_id"], r["workout_id"], r["activity_id"], r["date"]),
+                )
+                row = cur.fetchone()
+                if row:
+                    added.append(row)
+    return added
+
+
+def list_pending_activity_reviews() -> list[dict]:
+    """Reviews not yet acknowledged, oldest first."""
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"""SELECT {_REVIEW_COLUMNS} FROM pending_activity_reviews
+                    WHERE acknowledged_at IS NULL ORDER BY review_date, id"""
+            )
+            return cur.fetchall()
+
+
+def ack_activity_review(workout_id: str, activity_id: int) -> dict | None:
+    """Mark a review acknowledged (keeping the first time if it already was).
+    None when no review exists for the pair."""
+    with get_conn() as conn:
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"""UPDATE pending_activity_reviews
+                    SET acknowledged_at = COALESCE(acknowledged_at, now())
+                    WHERE workout_id = %s AND activity_id = %s
+                    RETURNING {_REVIEW_COLUMNS}""",
+                (workout_id, activity_id),
             )
             return cur.fetchone()
 

@@ -159,10 +159,19 @@ def sync_plan_matches(new_activity_ids: list[int]):
     activities tick off the planned workout they completed, and workouts
     ticked by hand get the activity that did them attached.
 
+    Matches are queued for review first (pending_activity_reviews), while
+    the workouts they complete are still unticked.
+
     A plan problem is logged, never fatal — activities are already stored.
     """
-    from tools import plan_service
+    from tools import activity_reviews, plan_service
 
+    try:
+        queued = activity_reviews.record_pending_reviews(new_activity_ids)
+        if queued:
+            logger.info(f"Queued {len(queued)} activity review(s)")
+    except Exception:
+        logger.exception("Queueing activity reviews failed")
     try:
         ticked = plan_service.match_new_activities(new_activity_ids)
         linked = plan_service.link_completed_workouts()
