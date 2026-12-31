@@ -78,6 +78,7 @@ class FakePlanDB:
         self.seasons = {}      # id -> season row (no races / plan ids)
         self.season_races = {}  # id -> race row
         self.plan_seasons = {}  # plan id -> season id
+        self.reviews = {}      # (workout_id, activity_id) -> pending_activity_reviews row
         self._clock = datetime(2026, 9, 25, 12, tzinfo=timezone.utc)
 
     def _now(self):
@@ -340,6 +341,51 @@ class FakePlanDB:
     def get_setting(self, key):
         return copy.deepcopy(self.settings.get(key))
 
+    # — the activity review gate —
+    def get_workout_activity_check(self, workout_id, day, plan_id=None):
+        row = self.get_training_plan(plan_id)
+        if row is None or (plan_id is None and row["status"] != "active"):
+            return None
+        found = next((w for wk in row["plan"].get("weeks") or [] for d in wk.get("days") or []
+                      for w in d.get("workouts") or [] if w.get("id") == workout_id), None)
+        if found is None:
+            return None
+        state = self.states.get((row["id"], workout_id)) or {}
+        claimed = {s.get("activity_id") for (pid, _), s in self.states.items() if pid == row["id"]}
+        acts = [
+            {"garmin_id": a["garmin_id"], "activity_type": a["activity_type"], "duration_min": a.get("duration_min")}
+            for a in sorted(self.activities.values(), key=lambda a: a["garmin_id"])
+            if str((a.get("summary") or {}).get("date") or a["activity_date"].isoformat())[:10] == day
+            and a["garmin_id"] not in claimed
+        ]
+        return {"plan_id": row["id"], "sport": found.get("sport"),
+                "planned_minutes": found.get("durationMinutes"),
+                "completed": bool(state.get("completed")), "activity_id": state.get("activity_id"),
+                "activities": acts}
+
+    def add_pending_activity_reviews(self, rows):
+        added = []
+        for r in rows:
+            key = (r["workout_id"], r["activity_id"])
+            if key in self.reviews:
+                continue
+            self.reviews[key] = {"plan_id": r["plan_id"], "workout_id": r["workout_id"],
+                                 "activity_id": r["activity_id"], "date": r["date"],
+                                 "created_at": self._now(), "acknowledged_at": None}
+            added.append(dict(self.reviews[key]))
+        return added
+
+    def list_pending_activity_reviews(self):
+        return sorted((dict(r) for r in self.reviews.values() if r["acknowledged_at"] is None),
+                      key=lambda r: (r["date"], r["created_at"]))
+
+    def ack_activity_review(self, workout_id, activity_id):
+        row = self.reviews.get((workout_id, activity_id))
+        if row is None:
+            return None
+        row["acknowledged_at"] = row["acknowledged_at"] or self._now()
+        return dict(row)
+
     def set_setting(self, key, value):
         if value is None:
             self.settings.pop(key, None)
@@ -356,6 +402,8 @@ PATCHED = [
     "get_calendar_settings", "save_calendar_schedule", "set_calendar_token",
     "list_seasons", "get_season", "save_season", "save_season_race", "delete_season_race",
     "set_plan_season", "get_plan_seasons", "get_active_plan_goal_race",
+    "get_workout_activity_check", "add_pending_activity_reviews", "list_pending_activity_reviews",
+    "ack_activity_review",
 ]
 
 

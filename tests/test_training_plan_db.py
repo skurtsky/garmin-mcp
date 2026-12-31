@@ -25,7 +25,7 @@ def database(monkeypatch):
     monkeypatch.setattr(db, "_pool", None)
     with db.get_conn() as conn, conn.cursor() as cur:
         cur.execute("DROP TABLE IF EXISTS training_plan_idempotency, training_plan_workout_state, training_plan_revisions, training_plans, "
-                    "calendar_settings")
+                    "calendar_settings, pending_activity_reviews")
     db.ensure_schema()
     yield
     db._pool.close()
@@ -107,6 +107,41 @@ def test_activity_brief():
     brief = db.get_activity_brief(5)
     assert brief["activity_type"] == "running"
     assert db.get_activity_brief(6) is None
+
+
+def test_activity_review_gate_sql():
+    plan_service.save_upload(sample_plan())
+    with db.get_conn() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM activities WHERE activity_date >= '2026-09-14' AND activity_date < '2026-09-18'")
+        cur.execute("""INSERT INTO activities (garmin_id, activity_date, activity_type, name, duration_min, summary)
+                       VALUES (21, '2026-09-15 07:00+00', 'running', 'Run', 48, '{"date": "2026-09-15T07:00:00"}'),
+                              (22, '2026-09-15 08:00+00', 'strength_training', 'Gym', 45, '{"date": "2026-09-15T08:00:00"}'),
+                              (23, '2026-09-16 01:00+00', 'running', 'Late run', 30, '{"date": "2026-09-15T21:00:00"}')""")
+
+    check = db.get_workout_activity_check("w1-tue-run", "2026-09-15")
+    assert (check["plan_id"], check["sport"], check["planned_minutes"], check["completed"]) == \
+        ("test-block-2026", "run", 50, False)
+    assert sorted(a["garmin_id"] for a in check["activities"]) == [21, 22, 23]   # local date, not UTC
+    assert db.get_workout_activity_check("nope", "2026-09-15") is None
+    from tools import activity_reviews
+    assert activity_reviews.activity_for_workout("2026-09-15", "w1-tue-run") == {
+        "found": True, "activity_id": 21, "plan_completed": False}
+
+    db.upsert_workout_state("test-block-2026", "w1-tue-strength", activity_id=22)
+    check = db.get_workout_activity_check("w1-tue-run", "2026-09-15", "test-block-2026")
+    assert sorted(a["garmin_id"] for a in check["activities"]) == [21, 23]       # 22 is claimed
+
+    row = {"plan_id": "test-block-2026", "workout_id": "w1-tue-run", "activity_id": 21, "date": "2026-09-15"}
+    [added] = db.add_pending_activity_reviews([row])
+    assert added["date"] == "2026-09-15" and added["acknowledged_at"] is None
+    assert db.add_pending_activity_reviews([row, row]) == []                     # unique pair
+    assert [r["activity_id"] for r in db.list_pending_activity_reviews()] == [21]
+    acked = db.ack_activity_review("w1-tue-run", 21)
+    assert acked["acknowledged_at"] is not None
+    assert db.ack_activity_review("w1-tue-run", 21)["acknowledged_at"] == acked["acknowledged_at"]
+    assert db.ack_activity_review("w1-tue-run", 99) is None
+    assert db.list_pending_activity_reviews() == []
+    assert db.add_pending_activity_reviews([row]) == []                          # never re-queued
 
 
 def test_calendar_settings_round_trip():

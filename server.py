@@ -936,6 +936,47 @@ def complete_plan_workout(
 
 
 @mcp.tool()
+def activity_for_workout(date: str, workout_id: str, plan_id: Optional[str] = None) -> dict:
+    """
+    Cheap check whether a planned workout has been done, before pulling any
+    activity data. One read of the synced database; returns only
+    {"found", "activity_id", "plan_completed"}. found is True when the
+    workout is linked to an activity, or else an unlinked activity of the
+    same sport (bike / run / swim / strength) was synced on that date. Use
+    activity_summary / activity_detail on the returned id only when found.
+
+    Args:
+        date: YYYY-MM-DD the workout was planned for.
+        workout_id: Planned workout id (from get_training_plan).
+        plan_id: Omit for the active plan.
+    """
+    return plan_tools.activity_for_workout(date, workout_id, plan_id)
+
+
+@mcp.tool()
+def list_pending_activity_reviews() -> list:
+    """
+    New activities the sync matched to a planned workout that haven't been
+    reviewed yet: [{plan_id, workout_id, activity_id, date, created_at}].
+    After reviewing one, call ack_activity_review.
+    """
+    return plan_tools.list_pending_activity_reviews()
+
+
+@mcp.tool()
+def ack_activity_review(workout_id: str, activity_id: int) -> dict:
+    """
+    Mark a pending activity review as done, so list_pending_activity_reviews
+    stops returning it. Acknowledging twice is harmless.
+
+    Args:
+        workout_id: Planned workout id from the pending review.
+        activity_id: Garmin activity id from the pending review.
+    """
+    return plan_tools.ack_activity_review(workout_id, activity_id)
+
+
+@mcp.tool()
 def skip_plan_workout(
     workout_id: str,
     skipped: bool = True,
